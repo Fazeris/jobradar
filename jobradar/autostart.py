@@ -22,7 +22,7 @@ def aktiv() -> bool:
 
 def setzen(an: bool, exe: str = "") -> None:
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, PFAD, 0, winreg.KEY_SET_VALUE) as k:
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, PFAD, 0, winreg.KEY_SET_VALUE) as k:
         if an:
             winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, _befehl(exe))
         else:
