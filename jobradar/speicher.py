@@ -1,4 +1,5 @@
 """SQLite-Datenbank mit allen Funden und ihrem Status."""
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -25,13 +26,18 @@ class Speicher:
                        "PRIMARY KEY (quelle, quelle_id))")
             da = {z["name"] for z in db.execute("PRAGMA table_info(stellen)")}
             for spalte, art in (("bewerbung", "TEXT DEFAULT ''"), ("mappe", "TEXT DEFAULT ''"),
-                                ("fern", "INTEGER DEFAULT 0")):
+                                ("fern", "INTEGER DEFAULT 0"), ("notiz", "TEXT DEFAULT ''"),
+                                ("beworben_am", "TEXT DEFAULT ''"), ("kontakt", "TEXT DEFAULT ''"),
+                                ("nachgefasst", "TEXT DEFAULT ''")):
                 if spalte not in da:
                     db.execute(f"ALTER TABLE stellen ADD COLUMN {spalte} {art}")
                     if spalte == "fern":
                         db.execute("UPDATE stellen SET fern=1 WHERE grund LIKE '%Außerhalb des Umkreises%'")
             db.execute("CREATE TABLE IF NOT EXISTS mails (uid INTEGER PRIMARY KEY, datum TEXT, "
                        "gesendet INTEGER, betreff TEXT, gegenueber TEXT, text TEXT, bewerbung INTEGER)")
+            db.execute("CREATE TABLE IF NOT EXISTS verlauf (stelle INTEGER, zeit TEXT, text TEXT)")
+            db.execute("""UPDATE stellen SET beworben_am = substr(bewerbung,19,4)||'-'||substr(bewerbung,16,2)||'-'||
+                substr(bewerbung,13,2) WHERE beworben_am='' AND bewerbung LIKE 'Beworben am __.__.____'""")
             db.execute("CREATE TABLE IF NOT EXISTS merker (name TEXT PRIMARY KEY, wert TEXT)")
 
     @contextmanager
@@ -103,7 +109,7 @@ class Speicher:
                               "ORDER BY note DESC, gefunden DESC", werte).fetchall()
 
     def neu_benoten(self, benote) -> None:
-        """Nach geänderten Einstellungen. Bewertungen von Claude und ihre Begründung bleiben."""
+        """Nach geänderten Einstellungen. Bewertungen der KI und ihre Begründung bleiben."""
         with self._db() as db:
             for z in db.execute("SELECT * FROM stellen").fetchall():
                 note, grund = benote(z)
@@ -119,11 +125,47 @@ class Speicher:
             return db.execute(f"SELECT *, {NOTE} AS note FROM stellen WHERE id=?",
                               (id_,)).fetchone()
 
-    def status_setzen(self, id_: int, status: str) -> None:
+    def status_setzen(self, id_: int, status: str, grund: str = "") -> None:
         if status not in STATUS:
             raise ValueError(status)
         with self._db() as db:
+            alt = db.execute("SELECT status FROM stellen WHERE id=?", (id_,)).fetchone()
+            if not alt or alt["status"] == status:
+                return
             db.execute("UPDATE stellen SET status=? WHERE id=?", (status, id_))
+            if status == "beworben":
+                db.execute("UPDATE stellen SET beworben_am=? WHERE id=? AND beworben_am=''",
+                           (datetime.now().date().isoformat(), id_))
+            self._notieren(db, id_, grund or f"Status: {status}")
+
+    @staticmethod
+    def _notieren(db, id_: int, text: str) -> None:
+        db.execute("INSERT INTO verlauf VALUES (?,?,?)", (id_, datetime.now().isoformat(timespec="seconds"), text))
+
+    def eintragen(self, id_: int, text: str) -> None:
+        with self._db() as db:
+            self._notieren(db, id_, text)
+
+    def verlauf(self, id_: int) -> list:
+        with self._db() as db:
+            return db.execute("SELECT zeit, text FROM verlauf WHERE stelle=? ORDER BY zeit DESC, rowid DESC",
+                              (id_,)).fetchall()
+
+    def feld_setzen(self, id_: int, feld: str, wert: str) -> None:
+        if feld not in ("notiz", "kontakt", "nachgefasst"):
+            raise ValueError(feld)
+        with self._db() as db:
+            db.execute(f"UPDATE stellen SET {feld}=? WHERE id=?", (wert, id_))
+
+    def zahlen(self) -> dict:
+        with self._db() as db:
+            return {z["status"]: z["n"] for z in db.execute("SELECT status, COUNT(*) n FROM stellen GROUP BY status")}
+
+    def nachfassen(self, bis: str) -> list:
+        """Beworben bis zu diesem Tag, ohne Antwort und noch nicht nachgefragt."""
+        with self._db() as db:
+            return db.execute(f"""SELECT *, {NOTE} AS note FROM stellen WHERE status='beworben' AND nachgefasst=''
+                AND beworben_am<>'' AND beworben_am<=? ORDER BY beworben_am DESC""", (bis,)).fetchall()
 
     # Postfach -------------------------------------------------------------
     def mail_uids(self) -> set:
@@ -162,6 +204,11 @@ class Speicher:
             db.execute("UPDATE stellen SET bewerbung=? WHERE id=?", (hinweis, s["id"]))
             if wechsel:
                 db.execute("UPDATE stellen SET status='beworben' WHERE id=?", (s["id"],))
+                self._notieren(db, s["id"], "Im Postfach als beworben erkannt")
+            tag = re.fullmatch(r"Beworben am (\d\d)\.(\d\d)\.(\d{4})", hinweis)
+            if tag:
+                db.execute("UPDATE stellen SET beworben_am=? WHERE id=? AND beworben_am=''",
+                           ("-".join(reversed(tag.groups())), s["id"]))
         return wechsel
 
     def merker(self, name: str, standard: str = "") -> str:

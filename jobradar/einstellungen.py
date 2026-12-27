@@ -6,8 +6,11 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 DIENST = "Jobradar"
-SCHLUESSEL = ("adzuna_id", "adzuna_key", "anthropic", "gmail")
-MODELLE = ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5")
+SCHLUESSEL = ("adzuna_id", "adzuna_key", "gemini", "gmail")
+# Darf aus der Datei jobradar.json eines Import-ZIPs kommen
+IMPORT = ("suchbegriffe", "kenntnisse", "ort", "umkreis", "remote", "arbeitszeit", "zeitarbeit", "ausschluss", "wuensche",
+          "mindestnote", "angebote", "homeoffice", "mindestgehalt", "oeffentlich", "wunschfirmen", "name", "strasse",
+          "plz_ort", "telefon", "mail", "mail_adresse", "angaben")
 
 
 def datenordner() -> Path:
@@ -36,7 +39,6 @@ class Einstellungen:
     mindestnote: int = 60
     intervall_stunden: int = 12
     ki_aktiv: bool = False
-    ki_modell: str = MODELLE[0]
     ki_limit: int = 25
     mail_adresse: str = ""
     angebote: list = field(default_factory=lambda: ["arbeit", "ausbildung"])
@@ -56,10 +58,12 @@ class Einstellungen:
     mail: str = ""
     angaben: str = ""
     lebenslauf: str = ""
-    ki_mappe: bool = True  # wirkt nur mit Claude-Schlüssel
+    ki_mappe: bool = True  # wirkt nur mit Gemini-Schlüssel
     lebenslauf_neu: bool = True  # je Stelle neu schreiben statt der eigenen PDF
     zeugnisse: list = field(default_factory=list)
     unterschrift: str = ""
+    nachfassen_tage: int = 14
+    mindestnote_anzeigen: bool = True
 
     @classmethod
     def laden(cls, ordner: Path) -> "Einstellungen":
@@ -74,6 +78,15 @@ class Einstellungen:
         neu = ordner / "einstellungen.json.neu"
         neu.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
         neu.replace(ordner / "einstellungen.json")
+
+    def importieren(self, daten: dict) -> list:
+        """Übernimmt nur bekannte Felder mit passendem Typ."""
+        neu = []
+        for name in IMPORT:
+            if name in daten and type(daten[name]) is type(getattr(self, name)):
+                setattr(self, name, daten[name])
+                neu.append(name)
+        return neu
 
     def suchkennung(self) -> str:
         """Ändert sich diese Kennung, wird wieder der volle Zeitraum durchsucht."""

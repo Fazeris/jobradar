@@ -71,23 +71,21 @@ def starten(exe: Path, *argumente) -> None:
 
 def anbieten() -> bool:
     """True, wenn die eingerichtete Fassung übernommen hat und dieser Start enden soll."""
-    import tkinter as tk
-    from tkinter import messagebox
-    root = tk.Tk()
-    root.withdraw()
+    from PySide6.QtWidgets import QMessageBox
+
+    from .ui.start import programm
+    programm()
     try:
-        if not ziel().exists() and not messagebox.askyesno("Jobradar", "Jobradar auf diesem PC einrichten?\n\nEs kommt ein "
-                                   "Symbol auf den Desktop, und Jobradar startet mit Windows."):
+        if not ziel().exists() and QMessageBox.question(
+                None, "Jobradar", "Jobradar auf diesem PC einrichten?\n\nEs kommt ein Symbol auf den Desktop, und "
+                "Jobradar startet mit Windows.") != QMessageBox.Yes:
             return False
         starten(einrichten())
         return True
     except PermissionError:
-        messagebox.showerror("Jobradar", "Die alte Version ließ sich nicht ersetzen. Bitte den PC neu "
-                             "starten und diese Datei noch einmal öffnen.")
+        QMessageBox.critical(None, "Jobradar", "Die alte Version ließ sich nicht ersetzen. Bitte den PC neu starten und "
+                             "diese Datei noch einmal öffnen.")
         return True
     except (OSError, subprocess.SubprocessError) as f:
-        messagebox.showerror("Jobradar", f"Einrichten hat nicht geklappt: {f}\n\n"
-                             "Jobradar startet trotzdem.")
+        QMessageBox.critical(None, "Jobradar", f"Einrichten hat nicht geklappt: {f}\n\nJobradar startet trotzdem.")
         return False
-    finally:
-        root.destroy()

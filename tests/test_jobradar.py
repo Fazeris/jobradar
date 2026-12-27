@@ -274,4 +274,4 @@ def test_remotely_hybrid_wird_abgewertet(e):
     hybrid, voll = stelle(ort="Calw"), stelle(ort="", remote=True)
     for s in (hybrid, voll):
         assert quellen.Remotely().passt(s, e, None)
-    assert stichwortnote(hybrid, e)[0] == 45 and stichwortnote(voll, e)[0] == 60
+    assert stichwortnote(hybrid, e)[0] == 25 and stichwortnote(voll, e)[0] == 60

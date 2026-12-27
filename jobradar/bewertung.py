@@ -1,4 +1,4 @@
-"""Bewertung: immer ein Stichwortabgleich, auf Wunsch zusätzlich durch Claude."""
+"""Bewertung: immer ein Stichwortabgleich, auf Wunsch zusätzlich durch die KI (ki.py)."""
 from pydantic import BaseModel, Field
 
 import re
@@ -9,6 +9,11 @@ AUSBILDUNG = re.compile(r"\b(ausbildung|azubi\w*|auszubildende\w*|duales? studiu
 BEHOERDE = re.compile(r"\b(stadt|gemeinde|markt|landkreis|landratsamt|freistaat|regierung|bezirk|bund|bundes\w+|landes\w+"
                       r"|ministerium|finanzamt|amtsgericht|landgericht|polizei\w*|behoerde|universitaet|hochschule"
                       r"|anstalt|koerperschaft|kommunal\w*|verwaltungsgemeinschaft|zweckverband|rentenversicherung|berufsgenossenschaft|jobcenter)\b")
+
+GEBIET = re.compile(r"\b(aussendienst\w*|gebiet\w*|bezirksleiter\w*|area sales|regional sales|region|raum)\b")
+DEUTSCH_ENGLISCH = set("und der die das wir du sie mit fuer ist ein eine im zu and the you our with for of to is are".split())
+FREMD = set("les des vous nous votre dans est pour avec een het van voor wij jij onze los las para con una nuestro oraz jest "
+            "dla del della per il siamo".split())
 
 SYSTEM = """Du bewertest, wie gut eine Stellenanzeige zu einer Person passt.
 Note 0 bis 100: ab 80 sehr passend, 60 bis 79 passend mit Lücken, 40 bis 59 nur teilweise, darunter unpassend.
@@ -42,6 +47,13 @@ def ausgeschlossen(s: Stelle, e) -> bool:
     if "ausbildung" not in e.angebote and AUSBILDUNG.search(text):
         return True
     return any(f" {normal(a)} " in text for a in e.ausschluss if normal(a))
+
+
+def fremdsprachig(text: str) -> bool:
+    """Anzeige weder deutsch noch englisch."""
+    worte = normal(text).split()
+    fremd = sum(w in FREMD for w in worte)
+    return fremd > 8 and fremd > sum(w in DEUTSCH_ENGLISCH for w in worte)
 
 
 def monatsgehalt(gehalt: str) -> float:
@@ -85,10 +97,16 @@ def stichwortnote(s: Stelle, e) -> tuple:
     if treffer:
         note += min(35, 7 * len(treffer))
         gruende.append("Kenntnisse: " + ", ".join(treffer[:6]))
+    if fremdsprachig(s.beschreibung):
+        note -= 45
+        gruende.append("Anzeige weder auf Deutsch noch auf Englisch")
     if s.fern:
-        note -= 15
-        gruende.append("Außerhalb des Umkreises, Homeoffice-Anteil unklar")
-    if e.homeoffice != "egal":
+        note -= 35
+        gruende.append("Außerhalb des Umkreises und nicht sicher ganz im Homeoffice")
+    elif s.remote and e.ort and normal(e.ort) not in normal(s.ort) and GEBIET.search(titel):
+        note -= 30
+        gruende.append("Homeoffice, aber mit Außendienst in einem anderen Gebiet")
+    if e.homeoffice != "egal" and not s.fern:
         if s.remote or re.search(r"homeoffice|home office|remote|mobiles arbeiten|telearbeit", alles):
             note += 8
             gruende.append("Homeoffice möglich")
@@ -107,49 +125,3 @@ def stichwortnote(s: Stelle, e) -> tuple:
         note -= 20
         gruende.append(f"Gehalt etwa {gehalt:.0f} € im Monat, unter deinem Minimum")
     return max(0, min(note, 100)), ". ".join(gruende)
-
-
-class Ki:
-    def __init__(self, schluessel: str, modell: str):
-        import anthropic
-        self.anthropic = anthropic
-        self.client = anthropic.Anthropic(api_key=schluessel, timeout=120)
-        self.modell = modell
-
-    def frage(self, system: str, text: str, form, gruendlich: bool = False):
-        a = self.anthropic
-        client = self.client.with_options(timeout=400) if gruendlich else self.client
-        try:
-            antwort = client.messages.parse(
-                model=self.modell, max_tokens=20000 if gruendlich else 8000, system=system,
-                output_config={"effort": "medium" if gruendlich else "low"},
-                messages=[{"role": "user", "content": text}], output_format=form)
-        except a.AuthenticationError:
-            raise KiFehler("Claude-Schlüssel wird nicht angenommen") from None
-        except a.RateLimitError:
-            raise KiFehler("Claude-Limit erreicht") from None
-        except a.APIStatusError as f:
-            raise KiFehler(f"Claude antwortet mit {f.status_code}") from None
-        except a.APIConnectionError:
-            raise KiFehler("Claude nicht erreichbar") from None
-        except ValueError:  # unvollständiges JSON
-            raise KiFehler("Antwort von Claude unlesbar") from None
-        if antwort.stop_reason != "end_turn" or antwort.parsed_output is None:
-            raise KiFehler(f"keine verwertbare Antwort ({antwort.stop_reason})")
-        return antwort.parsed_output
-
-    def bewerten(self, zeile, e) -> Urteil:
-        system = SYSTEM.format(profil=e.profiltext or ", ".join(e.kenntnisse),
-                               gesucht=", ".join(e.suchbegriffe), wuensche=wunschtext(e))
-        text = (f"<anzeige>\nTitel: {zeile['titel']}\nFirma: {zeile['firma']}\n"
-                f"Ort: {zeile['ort']}{' (remote)' if zeile['remote'] else ''}\n"
-                f"Gehalt: {zeile['gehalt'] or 'keine Angabe'}\n\n{zeile['beschreibung']}\n</anzeige>")
-        urteil = self.frage(system, text, Urteil)
-        urteil.note = max(0, min(100, urteil.note))
-        return urteil
-
-    def profil(self, text: str) -> Profilvorschlag:
-        return self.frage(
-            "Leite aus dem Lebenslauf Suchbegriffe für Stellenportale und belegte Kenntnisse ab. "
-            "Nimm nur auf, was im Text steht oder direkt daraus folgt.",
-            f"<lebenslauf>\n{text}\n</lebenslauf>", Profilvorschlag)

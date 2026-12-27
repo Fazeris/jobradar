@@ -111,17 +111,13 @@ def beim_start(still: bool) -> bool:
 
 def _mit_fenster(nummer: int, adresse: str, summe: str) -> None:
     import threading
-    import tkinter as tk
-    from tkinter import ttk
-    root = tk.Tk()
-    root.title("Jobradar")
-    root.resizable(False, False)
-    root.protocol("WM_DELETE_WINDOW", lambda: None)
-    zeile = tk.Label(root, text=f"Neue Version {nummer} wird geladen …", font=("Segoe UI", 11))
-    zeile.pack(padx=36, pady=(24, 10))
-    balken = ttk.Progressbar(root, length=320, maximum=1)
-    balken.pack(padx=36, pady=(0, 26))
-    stand = {"anteil": 0.0}
+
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    from .ui.start import Ladefenster, programm
+    programm()
+    fenster = Ladefenster(f"Neue Version {nummer} wird geladen")
+    stand, schleife = {"anteil": 0.0}, QEventLoop()
 
     def arbeit():
         try:
@@ -133,16 +129,17 @@ def _mit_fenster(nummer: int, adresse: str, summe: str) -> None:
         stand["fertig"] = True
 
     def zeigen():
-        balken["value"] = stand["anteil"]
-        if stand.get("geladen"):
-            zeile["text"] = "Wird eingerichtet …"
+        fenster.setzen(stand["anteil"], "Wird eingerichtet" if stand.get("geladen") else "")
         if stand.get("fertig"):
-            root.destroy()
-        else:
-            root.after(100, zeigen)
+            schleife.quit()
 
+    uhr = QTimer(interval=80)
+    uhr.timeout.connect(zeigen)
+    uhr.start()
+    fenster.show()
     threading.Thread(target=arbeit, daemon=True).start()
-    zeigen()
-    root.mainloop()
+    schleife.exec()
+    uhr.stop()
+    fenster.deleteLater()
     if "fehler" in stand:
         raise UpdateFehler(str(stand["fehler"]))

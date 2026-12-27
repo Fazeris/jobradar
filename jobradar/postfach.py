@@ -245,6 +245,49 @@ def pruefen(stelle, belege: list, heute: datetime) -> tuple:
     return firma or "", False
 
 
+ABSAGE = re.compile(r"\babsage|(leider|bedauer)[^.]{0,160}(nicht|absag|ander)|nicht (in die engere|ber(ü|ue)cksichtig)"
+                    r"|anderweitig (besetzt|vergeben)|f(ü|ue)r (eine|einen) andere\w* (bewerb|kandidat)|unfortunately"
+                    r"|not (be )?(moving|proceed)", re.I)
+EINLADUNG = re.compile(r"einladung (zum|zu einem|zur)|laden (wir )?(sie|dich)[^.]{0,60}ein\b|vorstellungsgespr(ä|ae)ch"
+                       r"|kennenlernen|termin(vorschlag|vereinbarung)|invite you|interview", re.I)
+
+
+def mailart(z) -> str:
+    """Gesendet, Absage, Einladung oder Antwort. Nur ein Hinweis nach Stichworten."""
+    if z["gesendet"]:
+        return "Gesendet"
+    text = f"{z['betreff']}\n{z['text'][:2500]}"
+    if ABSAGE.search(text):
+        return "Absage"
+    if EINLADUNG.search(z["betreff"]) or (EINLADUNG.search(text) and not BESTAETIGT.search(text)):
+        return "Einladung"
+    return "Bestätigung" if BESTAETIGT.search(text) else "Antwort"
+
+
+def zugehoerig(mail, stellen: list) -> list:
+    """Stellen, zu denen eine Mail passt, die mit passendem Titel zuerst."""
+    b = Beleg(mail)
+    passend = [s for s in stellen if b.firma(firmenkern(s["firma"]))]
+    return sorted(passend, key=lambda s: not b.titel(s["titel"]))
+
+
+def antworten_uebernehmen(speicher, neue: list) -> int:
+    """Neue Einladung oder Absage: Status setzen, aber nur bei passender Firma und passendem Titel."""
+    offen, anzahl = [s for s in speicher.alle() if s["status"] in ("beworben", "antwort")], 0
+    for m in sorted(neue, key=lambda m: m.datum):
+        if not m.bewerbung or m.gesendet:
+            continue
+        zeile = vars(m)
+        status = {"Einladung": "antwort", "Absage": "absage"}.get(mailart(zeile))
+        b = Beleg(zeile)
+        passend = [s for s in offen if b.firma(firmenkern(s["firma"])) and b.titel(s["titel"])
+                   and (s["beworben_am"] or "0") <= m.datum] if status else []
+        if len(passend) == 1:
+            speicher.status_setzen(passend[0]["id"], status, f"{mailart(zeile)} per Mail: {m.betreff[:80]}")
+            anzahl += 1
+    return anzahl
+
+
 def abgleichen(speicher, gmail, melde=lambda t: None, heute=None) -> tuple:
     """Neue Mails holen, alle Stellen prüfen. Ergebnis: (Bewerbungsmails, neu erkannte Stellen)."""
     alt = speicher.merker("postfach")
@@ -257,5 +300,7 @@ def abgleichen(speicher, gmail, melde=lambda t: None, heute=None) -> tuple:
         hinweis, sicher = pruefen(s, belege, heute or datetime.now())
         if hinweis != s["bewerbung"]:
             neu += speicher.bewerbung_setzen(s, hinweis, sicher)
+    if kennung == alt:  # nicht beim ersten Lesen, dann stünden dort alte Vorgänge
+        antworten_uebernehmen(speicher, mails)
     melde(f"Postfach: {len(belege)} Bewerbungsmails, {neu} Stellen neu als beworben erkannt")
     return len(belege), neu

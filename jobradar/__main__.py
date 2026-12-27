@@ -18,22 +18,29 @@ def selbsttest() -> int:
         import keyring
         import pypdf  # noqa: F401
 
-        from .app import App
-        from .bewertung import Ki
+        from .ki import Gemini
+        from .ui.fenster import Fenster, programm
+        from .ui.stil import logo
         if sys.platform == "win32":
             assert "Windows" in type(keyring.get_keyring()).__module__, keyring.get_keyring()
-        Ki("test", "test")
-        app = App(hintergrund=True, mit_symbol=sys.platform == "win32")
-        if sys.platform == "win32":
-            assert app.symbol, "kein Taskleistensymbol"
-        for name in app.seiten:
-            app.seite(name)
-            app.root.update()
+        Gemini("test")
+        app = programm()
+        assert not logo().isNull(), "Logo fehlt"
+        fenster = Fenster(hintergrund=True)
+        for name in fenster.seiten:
+            fenster.gehe(name)
+            fenster.seiten[name].auffrischen()
+            app.processEvents()
         from . import blatt, mappe
         ab = blatt.Absender("Test", "Weg 1", "96317 Kronach", "", "")
         fassung = mappe.Fassung(betreff="Test", anrede="Hallo,", absaetze=["Größe"])
-        assert blatt.anschreiben(fassung, ["Firma"], ab, "Test", None, datetime.now(), [])[1]
-        app.beenden()
+        brief, passt = blatt.anschreiben(fassung, ["Firma"], ab, "Test", None, datetime.now(), [])
+        assert passt
+        datei = os.path.join(ordner, "test.pdf")
+        with open(datei, "wb") as f:
+            f.write(brief)
+        ansicht = fenster.seiten["mappen"].pdf
+        assert ansicht.laden(datei) and ansicht.dokument.pageCount() == 1, "PDF-Ansicht"
         return 0
     except Exception:
         with open("selbsttest-fehler.txt", "w", encoding="utf-8") as f:
@@ -83,8 +90,17 @@ def main():
         if "--aktualisiert" not in sys.argv and aktualisieren.beim_start(still):
             neustart()
 
-    from .app import App
-    app = App(hintergrund=still)
+    from PySide6.QtCore import QObject, QTimer, Signal
+
+    from .ui.fenster import Fenster, programm
+    app = programm()
+    fenster = Fenster(hintergrund=still)
+
+    class Post(QObject):
+        zeigen, update = Signal(), Signal()
+
+    post = Post()
+    post.zeigen.connect(fenster.zeigen)
 
     def warten():
         while True:
@@ -92,31 +108,28 @@ def main():
                 waechter.accept()[0].close()
             except OSError:  # Neustart nach Update
                 return
-            app.post.put(app.zeigen)
+            post.zeigen.emit()
 
-    def update_im_hintergrund():
-        # Läuft der PC tagelang durch, gibt es keinen Start. Dann nur aktualisieren, wenn gerade nichts offen ist.
-        def pruefen():
-            if aktualisieren.beim_start(True):
-                app.post.put(uebernehmen)
+    # Läuft der PC tagelang durch, gibt es keinen Start. Dann nur aktualisieren, wenn gerade nichts offen ist.
+    def uebernehmen():
+        nonlocal still
+        if fenster.ruht():
+            still = True
+            fenster.symbol.hide()
+            neustart()
+        QTimer.singleShot(60_000, uebernehmen)
 
-        def uebernehmen():
-            nonlocal still
-            if app.ruht():
-                still = True
-                if app.symbol:
-                    app.symbol.stop()
-                neustart()
-            app.root.after(60_000, uebernehmen)
+    def update_pruefen():
+        if fenster.ruht():
+            threading.Thread(target=lambda: aktualisieren.beim_start(True) and post.update.emit(), daemon=True).start()
 
-        if app.ruht():
-            threading.Thread(target=pruefen, daemon=True).start()
-        app.root.after(6 * 3_600_000, update_im_hintergrund)
-
-    threading.Thread(target=warten, daemon=True).start()
+    post.update.connect(uebernehmen)
+    uhr = QTimer(interval=6 * 3_600_000)
+    uhr.timeout.connect(update_pruefen)
     if aktualisieren.moeglich():
-        app.root.after(6 * 3_600_000, update_im_hintergrund)
-    app.root.mainloop()
+        uhr.start()
+    threading.Thread(target=warten, daemon=True).start()
+    app.exec()
     os._exit(0)  # sonst wartet Python auf laufende Abrufe der Suche
 
 

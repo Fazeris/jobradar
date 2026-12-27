@@ -3,8 +3,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from .bewertung import Ki, KiFehler, ausgeschlossen, stichwortnote
+from .bewertung import KiFehler, ausgeschlossen, stichwortnote
 from .einstellungen import schluessel_lesen
+from .ki import Gemini
 from .postfach import Gmail, PostfachFehler, abgleichen
 from .quellen import (Adzuna, Arbeitnow, Arbeitsagentur, Jobicy, Oberfrankenjobs, QuellenFehler,
                       Remotely, Remotive, ortslage)
@@ -156,15 +157,15 @@ def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None,
             erg.fehler.append(f"Postfach: {f}")
 
     if e.ki_aktiv and ki is None:
-        schluessel = schluessel_lesen("anthropic")
+        schluessel = schluessel_lesen("gemini")
         if schluessel:
-            ki = Ki(schluessel, e.ki_modell)
+            ki = Gemini(schluessel)
         else:
-            erg.fehler.append("KI-Bewertung: kein Claude-Schlüssel eingetragen")
+            erg.fehler.append("KI-Bewertung: kein Gemini-Schlüssel eingetragen")
     if e.ki_aktiv and ki:
         offen = speicher.ohne_ki(e.ki_limit)
         for nr, zeile in enumerate(offen, 1):
-            melde(f"Claude bewertet {nr} von {len(offen)}")
+            melde(f"Gemini bewertet {nr} von {len(offen)}")
             try:
                 urteil = ki.bewerten(zeile, e)
             except KiFehler as f:

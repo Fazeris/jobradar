@@ -14,23 +14,35 @@ We Work Remotely ist bewusst nicht dabei, die Bedingungen schließen Jobsuch-Die
 ## Installieren
 1. [Jobradar.exe laden](https://github.com/Fazeris/jobradar/releases/latest/download/Jobradar.exe).
 2. Doppelklicken und das Einrichten bestätigen. Das Programm legt sich nach `%LOCALAPPDATA%\Programs\Jobradar`, dazu Desktop-Symbol und Autostart. Die Datei ist nicht signiert, Windows kann beim ersten Start warnen.
-3. Reiter „Profil“: Lebenslauf und LinkedIn-PDF einlesen, Vorschläge prüfen, speichern.
-4. Reiter „Suche“: Ort, Umkreis und Ausschlüsse festlegen, speichern.
+3. „Einstellungen“, „Unterlagen“: ZIP mit Lebenslauf, Zeugnissen und Unterschrift einlesen oder ins Fenster ziehen. Die Suchbegriffe schlägt das Programm daraus vor.
+4. „Einstellungen“, „Suche“ und „Wünsche“: Ort, Umkreis, Homeoffice, Ausschlüsse. Änderungen gelten sofort.
 
-Bei jedem Start sucht Jobradar nach einer neueren Fassung, prüft sie und ersetzt sich selbst. Das geht nur, solange dieses Repo öffentlich ist. Die laufende Version steht links oben.
+Bei jedem Start sucht Jobradar nach einer neueren Fassung, prüft sie und ersetzt sich selbst. Das geht nur, solange dieses Repo öffentlich ist. Die laufende Version steht unter „Einstellungen“, „Programm“.
 
 Beim Schließen läuft das Programm neben der Uhr weiter. Bei ausgeschaltetem PC wird nicht gesucht, verpasste Suchen werden nachgeholt.
 
+## Bedienung
+- **Stellen**: Liste mit Note, Filtern und Suche, daneben Anzeige, Begründung der Note, Notiz und Verlauf. Rechtsklick auf eine oder mehrere Stellen: Mappe bauen, bewerben, Status, kopieren, Firma merken oder ausblenden.
+- **Bewerbungen**: Tafel von „Vorgemerkt“ bis „Absage“, Karten lassen sich ziehen.
+- **Mappen**: fertige PDFs ansehen, drei Fassungen vergleichen, Anschreiben ändern.
+- **Postfach**: gefundene Bewerbungsmails, zugeordnet zur Stelle.
+- Tasten: F5 suchen, Strg+N eigene Stelle, Strg+F Suche, Strg+1 bis 6 Seiten.
+
 ## Schon beworben?
-Unter „Zugänge“ Gmail-Adresse und ein [App-Passwort](https://myaccount.google.com/apppasswords) eintragen (setzt die Zwei-Faktor-Anmeldung voraus). Jobradar liest per IMAP nur lesend Bewerbungsmails der letzten zwölf Monate und erkennt Stellen über die Referenznummer der Arbeitsagentur oder über Firma und Titel. Auszüge dieser Mails liegen nur in der lokalen Datenbank.
+Unter „Einstellungen“, „Konten“ Gmail-Adresse und ein [App-Passwort](https://myaccount.google.com/apppasswords) eintragen (setzt die Zwei-Faktor-Anmeldung voraus). Jobradar liest per IMAP nur lesend Bewerbungsmails der letzten zwölf Monate und erkennt Stellen über die Referenznummer der Arbeitsagentur oder über Firma und Titel. Eindeutige Einladungen und Absagen setzen den Status. Auszüge dieser Mails liegen nur in der lokalen Datenbank.
 
 ## Bewerbungsmappe
-Unter „Unterlagen“ Absender, Lebenslauf und Zeugnisse hinterlegen, am einfachsten als ZIP. „Mappe bauen“ schreibt Deckblatt, drei Fassungen des Anschreibens (Nachweis, Bezug, Knapp), eine Profilseite mit den Schlagwörtern der Anzeige und einen passend geordneten Lebenslauf, legt die Zeugnisse nach Stellentyp dazu und legt drei fertige PDFs nach `Dokumente\Jobradar Bewerbungen`. Fassungen mit unbelegten Aussagen, Platzhaltern oder Überlänge werden nur empfohlen, wenn es keine bessere gibt. Verschickt wird nichts.
+„Mappe bauen“ schreibt Deckblatt, drei Fassungen des Anschreibens (Nachweis, Bezug, Knapp), eine Profilseite mit den Schlagwörtern der Anzeige und einen passend geordneten Lebenslauf, legt die Zeugnisse nach Stellentyp dazu und speichert drei fertige PDFs nach `Dokumente\Jobradar Bewerbungen`. Fassungen mit unbelegten Aussagen, Platzhaltern oder Überlänge werden nur empfohlen, wenn es keine bessere gibt.
 
-Das geht ohne KI und ohne Kosten (`baukasten.py`: Textbausteine mit wörtlichen Angaben aus dem Lebenslauf). Mit Claude-Schlüssel unter „Zugänge“ schreibt Claude die Texte freier, zwei bis vier Anfragen je Mappe. Schlagwörter ohne Beleg im Lebenslauf werden angezeigt und nie behauptet.
+Das geht ohne KI und ohne Kosten (`baukasten.py`: Textbausteine mit wörtlichen Angaben aus dem Lebenslauf). Mit einem eigenen kostenlosen [Gemini-Schlüssel](https://aistudio.google.com/apikey) schreibt Google Gemini die Texte freier. Ist das Tageslimit erreicht oder Gemini nicht erreichbar, baut das Programm die Mappe mit Textbausteinen. Schlagwörter ohne Beleg im Lebenslauf werden angezeigt und nie behauptet.
+
+## Bewerben
+„Bewerben“ zeigt Empfänger, Betreff, Text und Anhang. Von dort: über Gmail senden, als Gmail-Entwurf ablegen oder im eigenen Mailprogramm öffnen. Ohne diesen Klick wird nichts verschickt. Ohne Antwort erinnert das Programm nach 14 Tagen ans Nachfassen.
 
 ## Daten
-Alles liegt in `%LOCALAPPDATA%\Jobradar`, Schlüssel in der Windows-Anmeldeinformationsverwaltung. Suchbegriffe und Ort gehen an die Portale. Profiltext, Angaben und Anzeige gehen nur bei hinterlegtem Claude-Schlüssel an Anthropic. Lebensläufe und Schlüssel gehören nicht in dieses Repo.
+Alles liegt in `%LOCALAPPDATA%\Jobradar`, Schlüssel in der Windows-Anmeldeinformationsverwaltung. Suchbegriffe und Ort gehen an die Portale. Lebenslauftext ohne Adresse, Telefon und Mail sowie die Anzeige gehen nur bei hinterlegtem Gemini-Schlüssel an Google. Lebensläufe und Schlüssel gehören nicht in dieses Repo.
 
 ## Entwickeln
 `pip install -r requirements.txt pytest`, dann `python start.py` oder `python -m pytest`.
+
+Oberfläche: PySide6 und [QFluentWidgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets). Wegen deren Lizenz steht das Programm unter GPLv3. Schriften: Poppins (OFL).

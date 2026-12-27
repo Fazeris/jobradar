@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from . import blatt
 from .bewertung import KiFehler, wunschtext
 from .blatt import Absender
+from .ki import ohne_kontakt
 from .modell import normal
 
 PLATZHALTER = re.compile(r"\[[^\]]*\]|\bX{2,}\b|_{3,}|<[^>]+>|\{[^}]*\}")
@@ -146,7 +147,7 @@ def _anzeige(s) -> str:
 
 def _person(e, zeugnisse: list) -> str:
     liste = "\n".join(f"{i}: {z.stem}" for i, z in enumerate(zeugnisse, 1)) or "keine"
-    return (f"<lebenslauf>\n{e.profiltext}\n</lebenslauf>\n<angaben>\n{e.angaben or 'keine'}\n"
+    return (f"<lebenslauf>\n{ohne_kontakt(e.profiltext, e)}\n</lebenslauf>\n<angaben>\n{e.angaben or 'keine'}\n"
             f"Wünsche: {wunschtext(e)}\n</angaben>\n<zeugnisse>\n{liste}\n</zeugnisse>")
 
 
@@ -243,7 +244,7 @@ def lebenslauf_pruefen(cv: Lebenslauf, quelle: str) -> list:
 
 
 def _saeubern(entwurf: Entwurf, s, quelle: str) -> None:
-    """Was sich ohne Claude prüfen lässt, wird hier geprüft und sonst entfernt."""
+    """Was sich ohne KI prüfen lässt, wird hier geprüft und sonst entfernt."""
     anzeige, person = normal(f"{s['titel']} {s['beschreibung']}"), normal(quelle)
     entwurf.anforderungen = [a for a in entwurf.anforderungen if normal(a.begriff) in anzeige]
     entwurf.zitate = [z for z in entwurf.zitate if normal(z.text) and normal(z.text) in person
@@ -276,14 +277,14 @@ def _entwerfen(s, e, ki, unterlagen: Unterlagen, melde) -> tuple:
     anzeige, person = _anzeige(s), _person(e, unterlagen.zeugnisse)
     quelle, hinweis = f"{e.profiltext}\n{e.angaben}", ""
     for versuch in (1, 2):
-        melde("Claude schreibt alle Unterlagen" if versuch == 1 else "Claude bessert nach")
+        melde("Gemini schreibt alle Unterlagen" if versuch == 1 else "Gemini bessert nach")
         entwurf = ki.frage(SCHREIBEN, f"{person}\n{anzeige}{hinweis}", Entwurf, gruendlich=True)
         if len(entwurf.fassungen) != 3:
-            raise KiFehler("Claude hat nicht drei Fassungen geliefert, bitte noch einmal")
+            raise KiFehler("Gemini hat nicht drei Fassungen geliefert, bitte noch einmal")
         _belegt(entwurf, s)
         _saeubern(entwurf, s, quelle)
         fehler = lebenslauf_pruefen(entwurf.lebenslauf, e.profiltext) if e.lebenslauf_neu else []
-        melde("Claude vergleicht die Fassungen")
+        melde("Gemini vergleicht die Fassungen")
         briefe = "\n".join(f"<anschreiben nummer=\"{i}\">\n{f.betreff}\n{f.anrede}\n" + "\n\n".join(f.absaetze)
                            + "\n</anschreiben>" for i, f in enumerate(entwurf.fassungen, 1))
         vergleich = ki.frage(PRUEFEN, f"{person}\n{anzeige}\n<unterlagen>\n{_texte(entwurf, e.lebenslauf_neu)}\n"
@@ -317,7 +318,12 @@ def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, he
     if not e.lebenslauf_neu and not (eigener and eigener.exists()):
         raise MappeFehler("Der Lebenslauf fehlt. Bitte unter „Unterlagen“ wählen.")
 
-    entwurf, vergleich, cv_fehler = _entwerfen(s, e, ki, unterlagen, melde)
+    ausfall = ""
+    try:
+        entwurf, vergleich, cv_fehler = _entwerfen(s, e, ki, unterlagen, melde)
+    except KiFehler as f:  # Tageslimit oder keine Verbindung: trotzdem eine fertige Mappe
+        ki, ausfall = None, f"Mit Textbausteinen gebaut. {f}"
+        entwurf, vergleich, cv_fehler = _entwerfen(s, e, None, unterlagen, melde)
 
     melde("PDFs werden gebaut")
     nummern = list(dict.fromkeys(n for n in entwurf.zeugnisse if 1 <= n <= len(unterlagen.zeugnisse)))
@@ -331,6 +337,8 @@ def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, he
     zitate = [(z.text, z.quelle) for z in entwurf.zitate 
               if not any(z.text in beleg for _, beleg in zeilen)]
     hinweise = [f"Bitte prüfen, nicht belegt: {u}" for u in vergleich.unterlagen_unbelegt]
+    if ausfall:
+        hinweise.insert(0, ausfall)
     profil = blatt.profil(ab, entwurf.unterzeile, entwurf.kurzprofil, zeilen, zitate)
     neu = e.lebenslauf_neu and not cv_fehler
     if neu:
@@ -372,7 +380,7 @@ def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, he
             "note": round(0.45 * werte[0] + 0.3 * werte[1] + 0.25 * werte[2]),
             "passung": werte[0], "konkret": werte[1], "sprache": werte[2], "maengel": maengel,
             "abgedeckt": len(belege) - len(offen), "nicht_genannt": offen,
-            "staerke": p.staerke, "schwaeche": p.schwaeche, "text": brieftext})
+            "staerke": p.staerke, "schwaeche": p.schwaeche, "text": brieftext, "anrede": f.anrede})
     ergebnis = {
         "titel": s["titel"], "firma": s["firma"], "stellentyp": entwurf.stellentyp, "ohne_ki": ki is None,
         "beste": beste_wahl(ergebnisse), "begruendung": vergleich.begruendung,
@@ -380,9 +388,43 @@ def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, he
         "keywords": len(entwurf.anforderungen),
         "ohne_beleg": [a.begriff for a in entwurf.anforderungen if not a.beleg.strip()], "hinweise": hinweise,
         "weggelassen": [lesbar(Path(z).stem) for z in unterlagen.zeugnisse if Path(z) not in zeugnisse],
+        "brief": {"empfaenger": entwurf.empfaenger, "unterzeile": entwurf.unterzeile, "datum": heute.isoformat(),
+                  "anlagen": ["Profil", "Lebenslauf", *namen]},
         "kurze_anzeige": len(s["beschreibung"]) < 400, "fassungen": ergebnisse}
     (ordner / "vergleich.json").write_text(json.dumps(ergebnis, ensure_ascii=False, indent=2), encoding="utf-8")
     return {**ergebnis, "ordner": str(ordner)}
+
+
+def brief_aendern(ordner: str, nr: int, text: str, e) -> dict:
+    """Geänderten Text übernehmen. Das Anschreiben ist immer Seite 2, nur sie wird ersetzt."""
+    from pypdf import PdfReader, PdfWriter
+    erg = laden(ordner)
+    if not erg or not erg.get("brief"):
+        raise MappeFehler("Diese Mappe ist zu alt zum Bearbeiten, bitte neu bauen.")
+    teile = [t.strip() for t in re.split(r"\n\s*\n", text.strip()) if t.strip()]
+    if len(teile) < 3:
+        raise MappeFehler("Es braucht Betreff, Anrede und Text, jeweils mit einer Leerzeile dazwischen.")
+    b, f = erg["brief"], erg["fassungen"][nr]
+    fassung = Fassung(betreff=teile[0], anrede=teile[1], absaetze=teile[2:])
+    ab = Absender(e.name, e.strasse, e.plz_ort, e.telefon, e.mail)
+    unterschrift = Path(e.unterschrift) if e.unterschrift else None
+    brief, passt = blatt.anschreiben(fassung, b["empfaenger"], ab, b["unterzeile"], unterschrift,
+                                     datetime.fromisoformat(b["datum"]), b["anlagen"])
+    datei = Path(ordner) / f["datei"]
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(datei.read_bytes())))
+    w.insert_page(PdfReader(io.BytesIO(brief)).pages[0], 1)
+    w.remove_page(2)
+    neu = datei.with_suffix(".neu")
+    with open(neu, "wb") as ziel:
+        w.write(ziel)
+    neu.replace(datei)
+    f["maengel"] = [] if passt else ["Das Anschreiben passt nicht auf eine Seite"]
+    if PLATZHALTER.search(text):
+        f["maengel"].append("Im Text steht ein Platzhalter")
+    f.update(text="\n\n".join(teile), anrede=teile[1], geaendert=True)
+    (Path(ordner) / "vergleich.json").write_text(json.dumps({k: v for k, v in erg.items() if k != "ordner"},
+                                                             ensure_ascii=False, indent=2), encoding="utf-8")
+    return erg
 
 
 def laden(ordner: str) -> dict | None:

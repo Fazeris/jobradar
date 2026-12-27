@@ -17,13 +17,16 @@ jobs:
       - name: Baunummer eintragen
         shell: bash
         run: sed -i "s/^BAU = 0/BAU = ${{ github.run_number }}/" jobradar/__init__.py && grep "^BAU = ${{ github.run_number }}" jobradar/__init__.py
-      - run: pyinstaller --noconfirm --onefile --windowed --name Jobradar --collect-submodules keyring.backends --hidden-import pystray._win32 --collect-data customtkinter --add-data "jobradar/schrift;jobradar/schrift" start.py
+      - run: pyinstaller --noconfirm --onefile --windowed --name Jobradar --collect-submodules keyring.backends --icon jobradar/bild/logo.ico --add-data "jobradar/bild;jobradar/bild" --add-data "jobradar/schrift;jobradar/schrift" --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick start.py
       - name: Fertige exe prüfen
         shell: pwsh
         run: |
+          "Größe: {0:N0} MB" -f ((Get-Item dist/Jobradar.exe).Length / 1MB)
+          $uhr = [Diagnostics.Stopwatch]::StartNew()
           $p = Start-Process dist/Jobradar.exe -ArgumentList '--selbsttest' -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Selbsttest hängt' }
           if ($p.ExitCode -ne 0) { Get-Content selbsttest-fehler.txt; exit 1 }
+          "Selbsttest: $($uhr.Elapsed.TotalSeconds) s"
       - name: Einrichten und Start der eingerichteten Fassung prüfen
         shell: pwsh
         run: |
@@ -49,6 +52,22 @@ jobs:
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Ersetzen hängt' }
           if ($p.ExitCode -ne 0) { Get-Content einrichten-fehler.txt; exit 1 }
           if (Get-NetTCPConnection -LocalPort 47653 -State Listen -ErrorAction SilentlyContinue) { throw 'Alte Fassung läuft noch' }
+      - name: Bildschirmfoto
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Jobradar\Jobradar.exe"
+          Start-Process $exe
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+          [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $b.Save("$pwd\dist\bildschirm.png")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bildschirmfoto
+          path: dist/bildschirm.png
+          retention-days: 5
       - name: Selbst-Update prüfen
         shell: pwsh
         run: |
@@ -73,6 +92,7 @@ jobs:
           path: dist/Jobradar.exe
           if-no-files-found: error
       - name: Als Download bereitstellen
+        if: "!contains(github.event.head_commit.message, '[probe]')"  # jeder Download kommt beim nächsten Start auf dem PC an
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
