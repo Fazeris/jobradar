@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QListView, QSplitter, QStackedWidget, QStyle, QSty
 from qfluentwidgets import (CaptionLabel, ComboBox, DropDownPushButton, FlowLayout, FluentIcon, IndeterminateProgressBar, PlainTextEdit,
                             PrimaryPushButton, PushButton, RoundMenu, Action, SearchLineEdit, SegmentedWidget,
                             SmoothScrollDelegate, SubtitleLabel, TextBrowser, TogglePushButton, TransparentToolButton,
-                            isDarkTheme, themeColor)
+                            isDarkTheme, qconfig, themeColor)
 
 from .. import ansicht
 from ..bewertung import BEHOERDE
@@ -351,6 +351,7 @@ class Detail(QStackedWidget):
         for k, name in self.REITER:
             self.reiter.addItem(k, name)
         self.reiter.currentItemChanged.connect(self._reiter)
+        qconfig.themeChanged.connect(lambda *_: self.s and self._reiter(self.reiter.currentRouteKey() or "anzeige", False))
         self.browser = TextBrowser()
         self.browser.setOpenLinks(False)
         self.browser.setFont(schrift(14))
@@ -435,7 +436,7 @@ class Detail(QStackedWidget):
         if not roh:
             return "<p>Zu dieser Stelle ist kein Text geladen. Mit „Im Browser öffnen“ geht es zur Seite.</p>"
         inhalt = html.escape(roh)
-        farbe = "rgba(251,146,60,0.30)" if isDarkTheme() else "#FFE3D1"
+        farbe = "#5C3A1C" if isDarkTheme() else "#FFE3D1"
         worte = sorted((html.escape(k) for k in self._treffer()), key=len, reverse=True)
         if worte:
             inhalt = re.sub(r"(?<!\w)(" + "|".join(map(re.escape, worte)) + r")(?!\w)",

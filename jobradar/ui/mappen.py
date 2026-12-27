@@ -6,7 +6,7 @@ from PySide6.QtGui import QGuiApplication, QPalette
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import QFileDialog, QSplitter, QStackedWidget, QWidget
-from qfluentwidgets import (Action, CaptionLabel, FluentIcon, PrimaryPushButton, PushButton,
+from qfluentwidgets import (Action, CaptionLabel, FlowLayout, FluentIcon, PrimaryPushButton, PushButton,
                             RoundMenu, ScrollArea, SegmentedWidget, SmoothScrollBar, StrongBodyLabel, TransparentToolButton,
                             isDarkTheme, qconfig)
 
@@ -105,8 +105,10 @@ class Mappen(Seite):
         self.seitenzahl = text("", CaptionLabel, still=True)
         self.pdf.pageNavigator().currentPageChanged.connect(lambda _: self._seite())
         self.pdf.dokument.pageCountChanged.connect(lambda _: self._seite())
-        self.spruenge = zeile(abstand=6)
-        links = karte(zeile(self.spruenge, None, self.seitenzahl, *knoepfe), (self.pdf, 1), rand=(10, 8, 10, 10))
+        sprungleiste = QWidget()
+        self.spruenge = FlowLayout(sprungleiste)
+        self.spruenge.setContentsMargins(0, 0, 0, 0)
+        links = karte(zeile((sprungleiste, 1), self.seitenzahl, *knoepfe), (self.pdf, 1), rand=(10, 8, 10, 10))
         self.reiter = SegmentedWidget()
         self.reiter.addItem("bewertung", "Bewertung")
         self.reiter.addItem("text", "Anschreiben")
