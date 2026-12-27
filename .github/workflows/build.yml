@@ -14,6 +14,9 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest pyinstaller
       - run: python -m pytest -q
+      - name: Baunummer eintragen
+        shell: bash
+        run: sed -i "s/^BAU = 0/BAU = ${{ github.run_number }}/" jobradar/__init__.py && grep "^BAU = ${{ github.run_number }}" jobradar/__init__.py
       - run: pyinstaller --noconfirm --onefile --windowed --name Jobradar --collect-submodules keyring.backends --hidden-import pystray._win32 --collect-data customtkinter --add-data "jobradar/schrift;jobradar/schrift" start.py
       - name: Fertige exe prüfen
         shell: pwsh
@@ -41,6 +44,28 @@ jobs:
           if ($i -eq 30) { throw 'Eingerichtete Fassung startet nicht' }
           if (-not (Test-Path "$env:LOCALAPPDATA\Jobradar\jobradar.db")) { Start-Sleep 5 }
           if (-not (Test-Path "$env:LOCALAPPDATA\Jobradar\jobradar.db")) { throw 'Datenbank fehlt' }
+          # laufende Fassung wird beim erneuten Einrichten ohne Rückfrage ersetzt
+          $p = Start-Process dist/Jobradar.exe -ArgumentList '--einrichten' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Ersetzen hängt' }
+          if ($p.ExitCode -ne 0) { Get-Content einrichten-fehler.txt; exit 1 }
+          if (Get-NetTCPConnection -LocalPort 47653 -State Listen -ErrorAction SilentlyContinue) { throw 'Alte Fassung läuft noch' }
+      - name: Selbst-Update prüfen
+        shell: pwsh
+        run: |
+          $ordner = "$env:LOCALAPPDATA\Programs\Jobradar"
+          $exe = "$ordner\Jobradar.exe"
+          Copy-Item dist/Jobradar.exe "$ordner\Jobradar.neu.exe"
+          Add-Content "$ordner\Jobradar.neu.exe" ' ' -NoNewline  # damit der Tausch messbar ist
+          $soll = (Get-FileHash "$ordner\Jobradar.neu.exe").Hash
+          Start-Process $exe -ArgumentList '--einspielen', "$ordner\Jobradar.neu.exe"
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 2
+            if ((Test-Path "$ordner\Jobradar.alt.exe") -and (Get-NetTCPConnection -LocalPort 47653 -State Listen -ErrorAction SilentlyContinue)) { break }
+          }
+          if ((Get-FileHash $exe).Hash -ne $soll) { throw 'exe nicht getauscht' }
+          Start-Sleep 8
+          $laeuft = @(Get-Process Jobradar | Where-Object Path -eq $exe)
+          if (-not $laeuft -or -not (Get-NetTCPConnection -LocalPort 47653 -State Listen -ErrorAction SilentlyContinue)) { throw 'Neue Fassung läuft nicht' }
           Get-Process Jobradar | Stop-Process -Force
       - uses: actions/upload-artifact@v4
         with:

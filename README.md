@@ -12,10 +12,12 @@ Windows-Programm, das alle 12 Stunden Stellenportale durchsucht, neue Stellen mi
 We Work Remotely ist bewusst nicht dabei, die Bedingungen schließen Jobsuch-Dienste aus. LinkedIn, Indeed, StepStone und Xing werden nicht ausgelesen. Geplant ist, deren Job-Mails auszuwerten (Version 2).
 
 ## Installieren
-1. Unter „Releases“ beim neuesten Build `Jobradar.exe` laden.
+1. [Jobradar.exe laden](https://github.com/Fazeris/jobradar/releases/latest/download/Jobradar.exe).
 2. Doppelklicken und das Einrichten bestätigen. Das Programm legt sich nach `%LOCALAPPDATA%\Programs\Jobradar`, dazu Desktop-Symbol und Autostart. Die Datei ist nicht signiert, Windows kann beim ersten Start warnen.
 3. Reiter „Profil“: Lebenslauf und LinkedIn-PDF einlesen, Vorschläge prüfen, speichern.
 4. Reiter „Suche“: Ort, Umkreis und Ausschlüsse festlegen, speichern.
+
+Bei jedem Start sucht Jobradar nach einer neueren Fassung, prüft sie und ersetzt sich selbst. Das geht nur, solange dieses Repo öffentlich ist. Die laufende Version steht links oben.
 
 Beim Schließen läuft das Programm neben der Uhr weiter. Bei ausgeschaltetem PC wird nicht gesucht, verpasste Suchen werden nachgeholt.
 

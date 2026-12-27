@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import ansicht, autostart, mappe, scan
+from . import BAU, ansicht, autostart, mappe, scan
 from .bausteine import (AKZENT, FLAECHE, GRUND, LEISTE, RAND, ROT, Liste, eingabe, haken, karte, knopf,
                         notenfarbe, reihe, schrift, text, textfeld, wahl)
 from .bewertung import Ki, KiFehler, stichwortnote
@@ -92,7 +92,9 @@ class App:
         f.grid(row=0, column=0, sticky="ns")
         f.grid_propagate(False)
         f.pack_propagate(False)
-        text(f, "Jobradar", 21, True, text_color="#ffffff").pack(anchor="w", padx=22, pady=(24, 18))
+        text(f, "Jobradar", 21, True, text_color="#ffffff").pack(anchor="w", padx=22, pady=(24, 0))
+        text(f, f"Version {BAU}" if BAU else "Entwicklung", 12, text_color="#a9b4c9").pack(
+            anchor="w", padx=22, pady=(0, 14))
         self.reiter = {}
         for name in SEITEN:
             b = ctk.CTkButton(f, text=name, anchor="w", height=38, corner_radius=8, font=schrift(14),
@@ -847,6 +849,9 @@ class App:
                 self.symbol.notify(inhalt[:250], titel)
             except Exception as f:
                 self.melden(f"Benachrichtigung nicht möglich: {f}")
+
+    def ruht(self) -> bool:
+        return self.root.state() == "withdrawn" and not self.laeuft and not self.baut
 
     def zeigen(self):
         self.root.deiconify()
