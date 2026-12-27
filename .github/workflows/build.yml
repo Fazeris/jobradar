@@ -63,6 +63,8 @@ jobs:
           $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
           [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
           $b.Save("$pwd\dist\bildschirm.png")
+          Get-Process Jobradar | Stop-Process -Force
+          Start-Sleep 2
       - name: Selbst-Update prüfen
         shell: pwsh
         run: |
