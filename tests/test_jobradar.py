@@ -268,3 +268,10 @@ def test_remote_quellen_nur_mit_remote(e, monkeypatch):
     assert len(scan.alle_quellen(e)) == 6
     e.remote = False
     assert [q.name for q in scan.alle_quellen(e)] == ["Arbeitsagentur", "oberfrankenJOBS", "Arbeitnow"]
+
+
+def test_remotely_hybrid_wird_abgewertet(e):
+    hybrid, voll = stelle(ort="Calw"), stelle(ort="", remote=True)
+    for s in (hybrid, voll):
+        assert quellen.Remotely().passt(s, e, None)
+    assert stichwortnote(hybrid, e)[0] == 45 and stichwortnote(voll, e)[0] == 60

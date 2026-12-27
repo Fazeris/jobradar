@@ -296,6 +296,11 @@ class Remotely(Sitemapquelle):
         ab = (datetime.now() - timedelta(days=tage)).strftime("%Y-%m-%d")
         return [s for s in funde if s.datum >= ab]
 
+    def passt(self, s: Stelle, e, zentrum) -> bool:
+        # Das Portal führt auch Stellen mit Bürotagen, ohne Koordinaten und Homeoffice-Anteil.
+        s.fern = bool(not s.remote and e.ort and normal(e.ort) not in normal(s.ort))
+        return super().passt(s, e, zentrum)
+
 
 class Remotive:
     name = "Remotive"
