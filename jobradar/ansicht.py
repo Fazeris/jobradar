@@ -4,7 +4,8 @@ from datetime import date
 from .bewertung import monatsgehalt
 from .modell import Stelle, normal
 
-SORTIERUNG = ("Relevanz", "Neueste", "Note", "Gehalt", "Firma", "Ort")
+SORTIERUNG = ("Relevanz", "Neueste", "Note", "Gehalt", "Firma", "Ort", "Titel", "Status", "Quelle", "Älteste")
+FOLGE = ("antwort", "beworben", "interessant", "neu", "absage", "ausgeblendet")
 ERLEDIGT = {"beworben": -60, "antwort": -60, "absage": -80, "interessant": 10}
 
 
@@ -28,8 +29,12 @@ def sortiert(zeilen: list, nach: str, heute: date) -> list:
         "Gehalt": lambda z: (monatsgehalt(z["gehalt"]), z["note"]),
         "Firma": lambda z: (not z["firma"], normal(z["firma"]), -z["note"]),
         "Ort": lambda z: (not z["ort"], normal(z["ort"]), -z["note"]),
+        "Titel": lambda z: (normal(z["titel"]), -z["note"]),
+        "Quelle": lambda z: (normal(z["quelle"]), -z["note"]),
+        "Status": lambda z: (FOLGE.index(z["status"]), -z["note"]),
+        "Älteste": lambda z: (z["datum"] or z["gefunden"][:10], -z["note"]),
     }.get(nach, lambda z: (relevanz(z, heute), z["gefunden"]))
-    return sorted(zeilen, key=schluessel, reverse=nach not in ("Firma", "Ort"))
+    return sorted(zeilen, key=schluessel, reverse=nach not in ("Firma", "Ort", "Titel", "Quelle", "Status", "Älteste"))
 
 
 def auswahl(zeilen: list, e, suche: str, heute: date) -> list:

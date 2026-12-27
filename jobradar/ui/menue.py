@@ -23,7 +23,7 @@ def stellenmenue(fenster, ids: list) -> RoundMenu:
         menue.addAction(a)
 
     if not mehrere:
-        dazu(m, FluentIcon.LINK, "Anzeige im Browser öffnen", lambda: fenster.anzeige(s["id"]), "Return", bool(s["url"]))
+        dazu(m, FluentIcon.LINK, "Im Browser öffnen", lambda: fenster.anzeige(s["id"]), "Ctrl+B", bool(s["url"]))
         m.addSeparator()
     if s["mappe"] and not mehrere:
         dazu(m, FluentIcon.DOCUMENT, "Mappe ansehen", lambda: fenster.mappe_zeigen(s["id"]))
@@ -64,7 +64,7 @@ def stellenmenue(fenster, ids: list) -> RoundMenu:
             m.addMenu(firma)
     m.addSeparator()
     if all(z["status"] == "ausgeblendet" for z in stellen):
-        dazu(m, FluentIcon.VIEW, "Wieder einblenden", lambda: fenster.status([z["id"] for z in stellen], "neu"))
+        dazu(m, FluentIcon.VIEW, "Zurückholen", lambda: fenster.status([z["id"] for z in stellen], "neu"))
     else:
-        dazu(m, FluentIcon.HIDE, "Ausblenden", lambda: fenster.status([z["id"] for z in stellen], "ausgeblendet"), "Del")
+        dazu(m, FluentIcon.DELETE, "Verwerfen", lambda: fenster.status([z["id"] for z in stellen], "ausgeblendet"), "Del")
     return m

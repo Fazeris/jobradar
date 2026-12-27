@@ -17,7 +17,7 @@ jobs:
       - name: Baunummer eintragen
         shell: bash
         run: sed -i "s/^BAU = 0/BAU = ${{ github.run_number }}/" jobradar/__init__.py && grep "^BAU = ${{ github.run_number }}" jobradar/__init__.py
-      - run: pyinstaller --noconfirm --onefile --windowed --name Jobradar --collect-submodules keyring.backends --icon jobradar/bild/logo.ico --add-data "jobradar/bild;jobradar/bild" --add-data "jobradar/schrift;jobradar/schrift" --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick start.py
+      - run: pyinstaller --noconfirm --onefile --windowed --name Jobradar --collect-submodules keyring.backends --icon jobradar/bild/logo.ico --add-data "jobradar/bild;jobradar/bild" --add-data "jobradar/schrift;jobradar/schrift" --add-data "jobradar/woerter;jobradar/woerter" --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick start.py
       - name: Fertige exe prüfen
         shell: pwsh
         run: |

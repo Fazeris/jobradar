@@ -6,13 +6,16 @@ from PySide6.QtGui import QGuiApplication, QPalette
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import QFileDialog, QSplitter, QStackedWidget, QWidget
-from qfluentwidgets import (Action, CaptionLabel, FluentIcon, PlainTextEdit, PrimaryPushButton, PushButton,
+from qfluentwidgets import (Action, CaptionLabel, FluentIcon, PrimaryPushButton, PushButton,
                             RoundMenu, ScrollArea, SegmentedWidget, SmoothScrollBar, StrongBodyLabel, TransparentToolButton,
                             isDarkTheme, qconfig)
 
-from .. import mappe
+from .. import baukasten, mappe
+from .bauen import DESIGN, FARBE, SCHRIFT, feld
+from .schreiben import Schreibfeld
 from .seite import Seite
-from .stil import Auswahl, Leer, Note, datei_oeffnen, karte, leeren, spalte, text, zeile
+from .stil import (Auswahl, Leer, Note, Teileliste, datei_oeffnen, karte, leeren, spalte, teile_eintraege, text, wahlfeld,
+                   zeile)
 
 
 class PdfAnsicht(QPdfView):
@@ -102,16 +105,14 @@ class Mappen(Seite):
         self.seitenzahl = text("", CaptionLabel, still=True)
         self.pdf.pageNavigator().currentPageChanged.connect(lambda _: self._seite())
         self.pdf.dokument.pageCountChanged.connect(lambda _: self._seite())
-        for name, n in (("Deckblatt", 0), ("Anschreiben", 1), ("Profil", 2)):
-            k = PushButton(name)
-            k.setFixedHeight(28)
-            k.clicked.connect(lambda *_, n=n: self.pdf.springen(n))
-            knoepfe.insert(n, k)
-        links = karte(zeile(*knoepfe[:3], None, self.seitenzahl, *knoepfe[3:]), (self.pdf, 1), rand=(10, 8, 10, 10))
+        self.spruenge = zeile(abstand=6)
+        links = karte(zeile(self.spruenge, None, self.seitenzahl, *knoepfe), (self.pdf, 1), rand=(10, 8, 10, 10))
         self.reiter = SegmentedWidget()
         self.reiter.addItem("bewertung", "Bewertung")
-        self.reiter.addItem("text", "Text ändern")
-        self.reiter.currentItemChanged.connect(lambda k: self.stapel.setCurrentIndex(k == "text"))
+        self.reiter.addItem("text", "Anschreiben")
+        self.reiter.addItem("lebenslauf", "Lebenslauf")
+        self.reiter.addItem("aussehen", "Aussehen")
+        self.reiter.currentItemChanged.connect(self._reiter)
         self.note, self.fazit = Note(56), text("", umbruch=True)
         self.punkte = spalte(abstand=6)
         innen = QWidget()
@@ -121,22 +122,37 @@ class Mappen(Seite):
         rolle.setWidgetResizable(True)
         rolle.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         rolle.enableTransparentBackground()
-        self.feld = PlainTextEdit()
-        self.uebernehmen = PrimaryPushButton(FluentIcon.SAVE, "In die PDF übernehmen")
-        self.uebernehmen.clicked.connect(self._uebernehmen)
-        aendern = QWidget()
-        aendern.setLayout(spalte(text("Betreff, Anrede und Absätze durch Leerzeilen trennen. Grußformel und Unterschrift "
-                                      "kommen von selbst dazu.", CaptionLabel, still=True, umbruch=True), (self.feld, 1),
-                                 self.uebernehmen, rand=(0, 6, 0, 0)))
+        self.feld, self.cv = Schreibfeld(self.kern), Schreibfeld(self.kern)
+        self.uebernehmen, baustein = self._sichern(self._brief), PushButton(FluentIcon.ADD, "Textbaustein")
+        baustein.clicked.connect(lambda: self._bausteine().exec(baustein.mapToGlobal(baustein.rect().topLeft())))
+        brief = self._blatt("Betreff, Anrede und Absätze durch Leerzeilen trennen. Grußformel und Unterschrift kommen von selbst "
+                            "dazu.", (self.feld, 1), zeile(baustein, None, self.uebernehmen))
+        self.cv_uebernehmen = self._sichern(self._lebenslauf)
+        lebenslauf = self._blatt("Gilt nur für diese Mappe, für alle drei Fassungen. Überschriften in Großbuchstaben, Stationen mit "
+                                 "Zeitraum am Anfang, Punkte mit Strich.", (self.cv, 1), zeile(None, self.cv_uebernehmen))
+        self.teile, self.zeugnisse = Teileliste(), Teileliste()
+        self.design, self.farbe, self.schrift = (wahlfeld(w, "", 200) for w in (DESIGN, FARBE, SCHRIFT))
+        self.a_uebernehmen, standard = self._sichern(self._aussehen), PushButton("Als Standard merken")
+        standard.clicked.connect(self._standard)
+        aussehen = QWidget()
+        aussehen.setLayout(spalte(
+            text("Aufbau", StrongBodyLabel), self.teile, 6, text("Zeugnisse", StrongBodyLabel), self.zeugnisse, 6,
+            text("Gestaltung", StrongBodyLabel), feld("Design", self.design), feld("Farbe", self.farbe), feld("Schrift", self.schrift), None,
+            rand=(0, 6, 10, 0)))
+        a_rolle = ScrollArea()
+        a_rolle.setWidget(aussehen)
+        a_rolle.setWidgetResizable(True)
+        a_rolle.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        a_rolle.enableTransparentBackground()
         self.stapel = QStackedWidget()
-        self.stapel.addWidget(rolle)
-        self.stapel.addWidget(aendern)
+        for w in (rolle, brief, lebenslauf, self._blatt("", (a_rolle, 1), zeile(standard, None, self.a_uebernehmen))):
+            self.stapel.addWidget(w)
         self.reiter.setCurrentItem("bewertung")
         rechts = karte(zeile(self.reiter, None), (self.stapel, 1))
         teiler = QSplitter(Qt.Horizontal)
         teiler.addWidget(links)
         teiler.addWidget(rechts)
-        teiler.setSizes([720, 380])
+        teiler.setSizes([660, 440])
         teiler.setChildrenCollapsible(False)
         teiler.setStyleSheet("QSplitter::handle{background:transparent;}")
         voll = QWidget()
@@ -148,6 +164,45 @@ class Mappen(Seite):
         self.haupt.addWidget(Leer(FluentIcon.DOCUMENT, "Noch keine Mappe", "Bei einer Stelle auf „Mappe bauen“ klicken. Es "
                                   "entstehen drei Fassungen, die beste ist vorausgewählt.", k))
         self.setLayout(spalte(self.haupt, rand=(24, 20, 24, 20)))
+
+    @staticmethod
+    def _blatt(hinweis, *teile):
+        w = QWidget()
+        w.setLayout(spalte(*([text(hinweis, CaptionLabel, still=True, umbruch=True)] if hinweis else []), *teile, rand=(0, 6, 0, 0)))
+        return w
+
+    @staticmethod
+    def _sichern(tun):
+        k = PrimaryPushButton(FluentIcon.SAVE, "Übernehmen")
+        k.clicked.connect(lambda: tun())
+        return k
+
+    def _reiter(self, k):
+        self.stapel.setCurrentIndex(["bewertung", "text", "lebenslauf", "aussehen"].index(k))
+        teil = {"text": "anschreiben", "lebenslauf": "lebenslauf"}.get(k)
+        if self.erg and teil in self.erg.get("seiten", {}):
+            self.pdf.springen(self.erg["seiten"][teil])
+
+    def _bausteine(self) -> RoundMenu:
+        m, e = RoundMenu(parent=self), self.kern.e
+        s = {"beschreibung": self.erg.get("anzeige", "")}
+        du = self.erg["fassungen"][self.nr]["anrede"].startswith(("Hallo", "Hi", "Liebe"))
+        eigene = [z.strip() for z in e.bausteine.splitlines() if z.strip()]
+        fertige = [baukasten.angaben_saetze(s, e), *baukasten.BAUSTEINE["du" if du else "sie"]]
+        for satz in [*eigene, *(f for f in fertige if f)]:
+            m.addAction(Action(FluentIcon.ADD, satz if len(satz) < 70 else satz[:67] + "…",
+                               triggered=lambda *_, z=satz: self.feld.einfuegen(z)))
+        m.addSeparator()
+        m.addAction(Action(FluentIcon.EDIT, "Eigene Sätze anlegen", triggered=lambda *_: self.fenster.einstellung("mappe")))
+        return m
+
+    def _standard(self):
+        for k, w in (("teile", self.teile.an()), ("design", self.design.currentData()), ("farbe", self.farbe.currentData()),
+                     ("schrift", self.schrift.currentData())):
+            setattr(self.kern.e, k, w)
+        self.kern.sichern()
+        self.fenster.seiten["einstellungen"].auffrischen()
+        self.fenster.hinweis("Als Standard gemerkt", "Gilt ab der nächsten Mappe.")
 
     def zeige(self, id_):
         self.wunsch = id_
@@ -184,12 +239,34 @@ class Mappen(Seite):
             return self.fenster.hinweis("Mappe nicht lesbar", "Bitte neu bauen.", "error")
         for n, f in enumerate(self.erg["fassungen"]):
             self.fassungen.items[str(n)].setText(f"Fassung {n + 1}" + (" ★" if n == self.erg["beste"] else ""))
+        self._fuellen()
         self.nr = -1
         beste = str(self.erg["beste"])
         if self.fassungen.currentRouteKey() == beste:
             self._fassung(int(beste))
         else:
             self.fassungen.setCurrentItem(beste)
+
+    def _fuellen(self):
+        """Felder, die für alle Fassungen gleich sind"""
+        neu = "entwurf" in self.erg
+        for k in (self.uebernehmen, self.cv_uebernehmen, self.a_uebernehmen):
+            k.setEnabled(neu)
+            k.setToolTip("" if neu else "Mit einer älteren Version gebaut. Zum Bearbeiten neu bauen.")
+        self.cv.setzen(mappe.lebenslauf_text(self.erg) if neu else "", self.kern.e.profiltext + self.erg.get("anzeige", ""))
+        a = self.erg.get("aussehen", {})
+        self.teile.setzen(teile_eintraege(a.get("teile", [])))
+        drin = a.get("zeugnisse", [])
+        self.zeugnisse.setzen([(z, mappe.lesbar(Path(z).stem)[:40], z in drin)
+                               for z in [*drin, *(z for z in self.kern.e.zeugnisse if z not in drin)]])
+        for c, k in ((self.design, "design"), (self.farbe, "farbe"), (self.schrift, "schrift")):
+            c.setCurrentIndex(max(0, c.findData(a.get(k))))
+        leeren(self.spruenge)
+        for teil, seite in self.erg.get("seiten", {}).items():
+            k = PushButton(mappe.TEILE[teil].replace("seite", ""))
+            k.setFixedHeight(28)
+            k.clicked.connect(lambda *_, n=seite: self.pdf.springen(n))
+            self.spruenge.addWidget(k)
 
     def pfad(self) -> Path:
         return Path(self.erg["ordner"]) / self.erg["fassungen"][self.nr]["datei"]
@@ -203,7 +280,7 @@ class Mappen(Seite):
             self.fenster.hinweis("PDF fehlt", "Die Datei wurde verschoben oder gelöscht.", "error")
         self.note.setzen(f["note"])
         self.fazit.setText(f"{f['ansatz']}\n{f['seiten']} Seiten" + (", von dir geändert" if f.get("geaendert") else ""))
-        self.feld.setPlainText(f["text"])
+        self.feld.setzen(f["text"], f"{self.kern.e.profiltext} {self.kern.e.ort} {self.erg.get('anzeige', '')}")
         leeren(self.punkte)
 
         def punkt(titel, *inhalt):
@@ -217,8 +294,11 @@ class Mappen(Seite):
         punkt("Warum diese die beste ist" if nr == self.erg["beste"] else "Vergleich", self.erg["begruendung"])
         punkt("Stark", f["staerke"])
         punkt("Schwächer", f["schwaeche"])
-        punkt("Passung", f"Passung {f['passung']}, konkret {f['konkret']}, Sprache {f['sprache']}. "
-              f"{f['abgedeckt']} belegte Anforderungen genannt.")
+        punkt("Zahlen", f"Passung {f['passung']}, konkret {f['konkret']}, Sprache {f['sprache']}, {len(f['text'].split())} Wörter")
+        belegt = [a["begriff"] for a in self.erg.get("entwurf", {}).get("anforderungen", []) if a["beleg"].strip()]
+        offen = f.get("nicht_genannt") or []
+        punkt("Schlagwörter der Anzeige, die in der Mappe stehen", ", ".join(b for b in belegt if b not in offen))
+        punkt("Belegt, aber noch nicht genannt", ", ".join(offen))
         punkt("Ohne Beleg im Lebenslauf", ", ".join(self.erg.get("ohne_beleg") or []))
         punkt("Fehlt laut Anzeige", *(self.erg.get("fehlend") or []))
         punkt("Hinweise", *(self.erg.get("hinweise") or []))
@@ -228,25 +308,45 @@ class Mappen(Seite):
         gesamt = self.pdf.dokument.pageCount()
         self.seitenzahl.setText(f"Seite {self.pdf.pageNavigator().currentPage() + 1} von {gesamt}" if gesamt else "")
 
-    def _uebernehmen(self):
-        ordner, nr, inhalt, e = self.erg["ordner"], self.nr, self.feld.toPlainText(), self.kern.e
-        self.uebernehmen.setEnabled(False)
+    def _brief(self):
+        ordner, nr, inhalt, e = self.erg["ordner"], self.nr, self.feld.inhalt(), self.kern.e
+        self._uebernehmen(self.uebernehmen, lambda: mappe.brief_aendern(ordner, nr, inhalt, e), "anschreiben")
+
+    def _lebenslauf(self):
+        ordner, inhalt, e = self.erg["ordner"], self.cv.inhalt(), self.kern.e
+        self._uebernehmen(self.cv_uebernehmen, lambda: mappe.lebenslauf_aendern(ordner, inhalt, e), "lebenslauf")
+
+    def _aussehen(self):
+        ordner, e = self.erg["ordner"], self.kern.e
+        neu = {"teile": self.teile.an(), "zeugnisse": self.zeugnisse.an(), "design": self.design.currentData(),
+               "farbe": self.farbe.currentData(), "schrift": self.schrift.currentData()}
+        self._uebernehmen(self.a_uebernehmen, lambda: mappe.aussehen_aendern(ordner, neu, e), "")
+
+    def _uebernehmen(self, knopf, arbeit, teil):
+        ordner, nr, brief = self.erg["ordner"], self.nr, self.feld.inhalt()
+        offen = teil != "anschreiben" and brief != self.erg["fassungen"][nr]["text"]
+        knopf.setEnabled(False)
 
         def fertig(erg):
-            self.uebernehmen.setEnabled(True)
+            knopf.setEnabled(True)
+            erg, abweichung = erg if isinstance(erg, tuple) else (erg, [])
             if not self.erg or self.erg["ordner"] != ordner:
                 return
             self.erg = mappe.laden(ordner)
+            if teil != "anschreiben":
+                self._fuellen()
             self.nr = -1
             self._fassung(nr)
-            self.pdf.springen(1)
-            maengel = erg["fassungen"][nr]["maengel"]
-            self.fenster.hinweis("Übernommen", " ".join(maengel), "warning" if maengel else "success")
+            if offen:  # noch nicht übernommener Text im Anschreiben bleibt stehen
+                self.feld.feld.setPlainText(brief)
+            self.pdf.springen(self.erg["seiten"].get(teil, 0))
+            warnung = [*erg["fassungen"][nr]["maengel"], *(f"Steht so nicht in deinem Lebenslauf: {a}" for a in abweichung[:3])]
+            self.fenster.hinweis("Übernommen", "\n".join(warnung), "warning" if warnung else "success", 8000 if warnung else 4000)
 
         def fehler(f):
-            self.uebernehmen.setEnabled(True)
+            knopf.setEnabled(True)
             self.fenster.hinweis("Nicht übernommen", str(f), "error")
-        self.kern.im_hintergrund(lambda: mappe.brief_aendern(ordner, nr, inhalt, e), fertig, fehler)
+        self.kern.im_hintergrund(arbeit, fertig, fehler)
 
     def dateimenue(self) -> RoundMenu:
         m = RoundMenu(parent=self)

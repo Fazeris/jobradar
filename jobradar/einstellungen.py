@@ -10,7 +10,9 @@ SCHLUESSEL = ("adzuna_id", "adzuna_key", "gemini", "gmail")
 # Darf aus der Datei jobradar.json eines Import-ZIPs kommen
 IMPORT = ("suchbegriffe", "kenntnisse", "ort", "umkreis", "remote", "arbeitszeit", "zeitarbeit", "ausschluss", "wuensche",
           "mindestnote", "angebote", "homeoffice", "mindestgehalt", "oeffentlich", "wunschfirmen", "name", "strasse",
-          "plz_ort", "telefon", "mail", "mail_adresse", "angaben")
+          "plz_ort", "telefon", "mail", "mail_adresse", "angaben", "anrede", "eintritt", "umfang", "gehaltswunsch", "gehalt_nennen",
+          "design", "farbe", "schrift", "teile", "stationen", "zeugnisse_aus", "bausteine", "nicht_erwaehnen",
+          "firmen_verbergen", "sortierung", "zeugniszitat", "lebenslauf_neu", "quellen_aus")
 
 
 def datenordner() -> Path:
@@ -63,6 +65,24 @@ class Einstellungen:
     zeugnisse: list = field(default_factory=list)
     unterschrift: str = ""
     nachfassen_tage: int = 14
+    anrede: str = "auto"  # auto, sie, du
+    eintritt: str = ""
+    umfang: str = ""  # Vollzeit, Teilzeit …
+    gehaltswunsch: str = ""
+    gehalt_nennen: str = "gefragt"  # gefragt, immer, nie
+    zeugniszitat: bool = True
+    bausteine: str = ""  # eigene Sätze, je Zeile einer
+    nicht_erwaehnen: list = field(default_factory=list)
+    schwerpunkt: str = ""  # Station, die im Anschreiben vorn steht, nur je Mappe
+    stationen: dict = field(default_factory=dict)  # Kennung der Station: immer oder nie
+    design: str = "sachlich"
+    farbe: str = "schwarz"
+    schrift: str = "auto"
+    teile: list = field(default_factory=lambda: ["deckblatt", "anschreiben", "lebenslauf", "zeugnisse"])
+    zeugnisse_aus: list = field(default_factory=list)  # Dateinamen, die nie beiliegen
+    zeugnisse_fest: bool = False  # eigene Reihenfolge statt nach Stelle
+    woerter: list = field(default_factory=list)  # eigene richtige Wörter
+    quellen_aus: list = field(default_factory=list)
     mindestnote_anzeigen: bool = True
 
     @classmethod

@@ -1,4 +1,5 @@
 """Ein kompletter Durchlauf: suchen, Doppelte aussortieren, bewerten."""
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -21,6 +22,9 @@ class Ergebnis:
     erreicht: int = 0
 
 
+QUELLEN = ("Arbeitsagentur", "oberfrankenJOBS", "Arbeitnow", "remotely.de", "Remotive", "Jobicy", "Adzuna")
+
+
 def alle_quellen(e) -> list:
     quellen = [Arbeitsagentur(), Oberfrankenjobs(), Arbeitnow()]
     if e.remote:
@@ -28,7 +32,7 @@ def alle_quellen(e) -> list:
     app_id, app_key = schluessel_lesen("adzuna_id"), schluessel_lesen("adzuna_key")
     if app_id and app_key:
         quellen.append(Adzuna(app_id, app_key))
-    return quellen
+    return [q for q in quellen if q.name not in e.quellen_aus]
 
 
 def zeitraum(speicher, quelle: str, jetzt: datetime) -> int:
@@ -55,6 +59,8 @@ def _ergaenzt(quelle, s) -> bool:
 @dataclass
 class Lieferung:
     treffer: int = 0
+    aussortiert: int = 0
+    dauer: float = 0
     stellen: list = field(default_factory=list)
     gesehen: list = field(default_factory=list)
     fehler: str = ""
@@ -63,9 +69,16 @@ class Lieferung:
 
 def _lesen(quelle, e, speicher, tage: int, zentrum) -> Lieferung:
     """Läuft je Quelle in einem eigenen Thread, geschrieben wird erst danach."""
+    beginn = time.monotonic()
+    erg = _sammeln(quelle, e, speicher, tage, zentrum)
+    erg.dauer = time.monotonic() - beginn
+    return erg
+
+
+def _sammeln(quelle, e, speicher, tage: int, zentrum) -> Lieferung:
     gefunden = quelle.suchen(e, tage)
     neu = [s for s in gefunden if not ausgeschlossen(s, e) and not speicher.bekannt(s)]
-    erg = Lieferung(treffer=len(gefunden))
+    erg = Lieferung(treffer=len(gefunden), aussortiert=sum(bool(ausgeschlossen(s, e)) for s in gefunden))
     if not getattr(quelle, "einzeln", False):
         if hasattr(quelle, "ergaenzen"):
             with ThreadPoolExecutor(4) as pool:
@@ -123,7 +136,9 @@ def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None,
         erg.fehler.append(f"Umkreis nicht bestimmbar: {f}")
         quellen = [q for q in quellen if not getattr(q, "braucht_ort", False)]
         zentrum = None
-    melde("Durchsucht werden: " + ", ".join(q.name for q in quellen))
+    melde(f"Suche mit {len(e.suchbegriffe)} Begriffen, {e.ort or 'ganz Deutschland'}"
+          + (f" und {e.umkreis} km" if e.ort else "") + (", dazu Homeoffice bundesweit" if e.remote else ""))
+    melde("Durchsucht werden: " + ", ".join(f"{q.name} (letzte {zeitraum(speicher, q.name, jetzt)} Tage)" for q in quellen))
     with ThreadPoolExecutor(max(1, len(quellen))) as pool:
         laeufe = {pool.submit(_lesen, q, e, speicher, zeitraum(speicher, q.name, jetzt), zentrum): q
                   for q in quellen}
@@ -133,6 +148,7 @@ def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None,
                 lieferung = lauf.result()
             except QuellenFehler as f:
                 erg.fehler.append(f"{name}: {f}")
+                speicher.merken(f"stand:{name}", f"{jetzt:%d.%m. %H:%M}: Fehler, {f}")
                 continue
             except (KeyError, TypeError, AttributeError, ValueError) as f:
                 erg.fehler.append(f"{name}: Format geändert ({type(f).__name__})")
@@ -145,7 +161,12 @@ def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None,
             erg.erreicht += 1
             if lieferung.vollstaendig:
                 speicher.merken(f"erfolg:{name}", jetzt.isoformat())
-            melde(f"{name}: {lieferung.treffer} Treffer, {neu} neu")
+            stand = (f"{lieferung.treffer} Treffer, {neu} neu, {lieferung.aussortiert} durch deine Ausschlüsse weg, "
+                     f"{lieferung.dauer:.0f} s")
+            speicher.merken(f"stand:{name}", f"{jetzt:%d.%m. %H:%M}: {stand}")
+            melde(f"{name}: {stand}")
+            for s in sorted((s for s in lieferung.stellen), key=lambda s: -stichwortnote(s, e)[0])[:3]:
+                melde(f"    {stichwortnote(s, e)[0]}  {s.titel[:70]}, {s.firma[:40]}")
 
     # Vor der KI und der Meldung: Für erledigte Stellen braucht es beides nicht mehr.
     if gmail is None and e.mail_adresse and schluessel_lesen("gmail"):

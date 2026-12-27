@@ -162,3 +162,32 @@ def test_alte_datenbank_bekommt_spalte(tmp_path):
     Speicher(tmp_path / "t.db")
     sp.anlegen(Stelle("a", "1", "t", "f"), 1, "")
     assert sp.alle()[0]["bewerbung"] == ""
+
+
+def nachricht(uid, tag, betreff, text, von):
+    return postfach.lesen(uid, tag, False, mail(betreff, text, von))
+
+
+INDEED, NEUES, STEP = "Indeed <indeedapply@indeed.com>", "Gamma AG <noreply@indeed.com>", "StepStone <info@email.stepstone.de>"
+
+
+def test_boersen_tragen_bewerbung_und_absage_ein(tmp_path):
+    sp = Speicher(tmp_path / "t.db")
+    sp.anlegen(Stelle("Arbeitnow", "7", "Texter (m/w/d)", "Delta GmbH"), 60, "")
+    with sp._db() as db:
+        db.execute("UPDATE stellen SET gefunden='2026-12-01 10:00'")
+    mails = [
+        nachricht(3, "2026-12-12", "Neuigkeiten zu Ihrer Bewerbung von Gamma AG",
+                  "Vielen Dank für Ihre Bewerbung auf die Stelle als Kundenberater (m/w/d) bei Gamma AG. "
+                  "Leider konnte Ihre Bewerbung nicht berücksichtigt werden.", NEUES),
+        nachricht(1, "2026-12-10", "Bewerbung über Indeed: Kundenberater (m/w/d)", "Ihre Bewerbung wurde weitergeleitet. Viel Erfolg!", INDEED),
+        nachricht(2, "2026-12-11", "Erika, deine Bewerbung als Texter (m/w/d) ist raus",
+                  "Sie wurde erfolgreich zugestellt. Erhöhe deine Chancen: Fremdfirma GmbH", STEP),
+        nachricht(4, "2026-12-13", "Erika, vergiss nicht deine Bewerbung!", "Bewerbung als Koch abschließen", STEP),
+        nachricht(5, "2026-12-13", "Bewerbung über Indeed: Betrug", "Ihre Bewerbung", "Indeed <x@indeed.com.boese.example>")]
+    assert "Fremdfirma" not in mails[2].text and not mails[3].bewerbung
+    assert postfach.boersen_uebernehmen(sp, mails) == (2, 1)
+    assert postfach.boersen_uebernehmen(sp, mails)[0] == 0  # zweimal lesen trägt nichts doppelt ein
+    stand = {(s["titel"], s["firma"]): (s["status"], s["beworben_am"]) for s in sp.alle()}
+    assert stand == {("Texter (m/w/d)", "Delta GmbH"): ("beworben", "2026-12-11"),
+                     ("Kundenberater (m/w/d)", "Gamma AG"): ("absage", "2026-12-10")}

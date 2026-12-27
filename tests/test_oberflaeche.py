@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 from jobradar import versand
 from jobradar.einstellungen import Einstellungen
 from jobradar.modell import Stelle
-from jobradar.ui import dialoge, kern
+from jobradar.ui import bauen, dialoge, kern
 from jobradar.ui.menue import stellenmenue
 from test_mappe import CV
 
@@ -66,7 +66,7 @@ def test_menue_fuer_eine_und_mehrere(fenster):
     assert "Per Mail bewerben" in titel(stellenmenue(fenster, [1]))
     fenster.kern.speicher.status_setzen(1, "beworben")
     assert "Nachfassen" in titel(stellenmenue(fenster, [1]))
-    assert titel(stellenmenue(fenster, [1, 2])) == ["2 Mappen bauen", "Ausblenden"]
+    assert titel(stellenmenue(fenster, [1, 2])) == ["2 Mappen bauen", "Verwerfen"]
 
 
 def test_notiz_bleibt_bei_ihrer_stelle(fenster):
@@ -77,16 +77,26 @@ def test_notiz_bleibt_bei_ihrer_stelle(fenster):
 
 
 def test_mappe_bauen_aendern_senden(fenster, monkeypatch):
+    monkeypatch.setattr(bauen.Bauen, "exec", lambda d: d.design.setCurrentIndex(1) or True)
     fenster.mappe_bauen([1])
     bis(lambda: not fenster.kern.baut)
     assert fenster.kern.speicher.eine(1)["mappe"], list(fenster.kern.protokoll)
     fenster.mappe_zeigen(1)
     m = fenster.seiten["mappen"]
     assert m.id == 1 and m.pdf.dokument.pageCount() >= 3 and m.wahl.count() == 1
-    m.feld.setPlainText("Neuer Betreff\n\nHallo,\n\nmein eigener Satz.")
-    m._uebernehmen()
+    assert m.erg["aussehen"]["design"] == "klassisch" and fenster.kern.e.design == "sachlich"
+    m.feld.feld.setPlainText("Neuer Betreff\n\nHallo,\n\nmein eigener Satz.")
+    m._brief()
     bis(m.uebernehmen.isEnabled)
     assert "mein eigener Satz." in m.pdf.dokument.getAllText(1).text() and m.erg["fassungen"][m.nr]["geaendert"]
+    m.cv.feld.setPlainText(m.cv.inhalt().replace("Alpha GmbH", "Alpha Omega GmbH"))
+    m._lebenslauf()
+    bis(m.cv_uebernehmen.isEnabled)
+    assert "Alpha Omega" in m.pdf.dokument.getAllText(m.erg["seiten"]["lebenslauf"]).text()
+    m.teile._haken(0, False)
+    m._aussehen()
+    bis(m.a_uebernehmen.isEnabled)
+    assert "deckblatt" not in m.erg["seiten"]
 
     d = dialoge.Versand(fenster, fenster.kern.speicher.eine(1))
     assert not d.senden.isEnabled() and d.an.text() == "jobs@firma.de" and d.anhang().exists()
@@ -163,3 +173,42 @@ def test_schliessen_legt_in_die_leiste(fenster, monkeypatch):
     assert not fenster.ruht()
     fenster.close()
     assert not fenster.isVisible() and fenster.ruht()
+
+
+def test_baudialog_aendert_nur_diese_mappe(fenster):
+    d = bauen.Bauen(fenster, fenster.kern.speicher.eine(1))
+    n = next(n for n, z in enumerate(d.wahl) if z["dabei"])
+    d.stationen._haken(n, False)
+    d.teile._schieben(0, 1)
+    a = d.aenderung()
+    assert a["stationen"] == {d.wahl[n]["kennung"]: "nie"} and a["teile"][:2] == ["anschreiben", "deckblatt"]
+    assert fenster.kern.e.stationen == {} and fenster.kern.e.teile[0] == "deckblatt"
+    d.merken.setChecked(True)
+    d.aenderung()
+    assert fenster.kern.e.teile[0] == "anschreiben" and fenster.kern.e.stationen == {}
+    d.deleteLater()
+
+
+def test_verwerfen_mit_einem_knopf(fenster):
+    d = fenster.seiten["stellen"].detail
+    fenster.stelle_zeigen(4)
+    d.k_weg.click()
+    assert fenster.kern.speicher.eine(4)["status"] == "ausgeblendet"
+    fenster.stelle_zeigen(4)
+    assert d.k_weg.text() == "Zurückholen"
+
+
+def test_unterlagen_hinzufuegen_abschalten_entfernen(fenster, tmp_path):
+    from jobradar import blatt, unterlagen
+    quelle = tmp_path / "Zeugnis_A.pdf"
+    quelle.write_bytes(blatt.deckblatt(blatt.Absender("E", "", "", "", ""), "x", "", []))
+    e, seite = fenster.kern.e, fenster.seiten["einstellungen"]
+    unterlagen.zeugnisse_ergaenzen(fenster.kern.ordner, e, [quelle])
+    unterlagen.zeugnisse_ergaenzen(fenster.kern.ordner, e, [quelle])
+    fenster.einstellung("unterlagen")
+    assert len(e.zeugnisse) == 1 and seite.blaetter["zeugnisse"].count() == 1
+    kopie = e.zeugnisse[0]
+    seite._zeugnis(0, "schalten")
+    assert e.zeugnisse_aus == ["Zeugnis_A.pdf"]
+    seite._zeugnis(0, "weg")
+    assert e.zeugnisse == [] and quelle.exists() and not __import__("os").path.exists(kopie)

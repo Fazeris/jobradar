@@ -31,11 +31,12 @@ def selbsttest() -> int:
             fenster.gehe(name)
             fenster.seiten[name].auffrischen()
             app.processEvents()
-        from . import blatt, mappe
+        from . import blatt, mappe, rechtschreibung
         ab = blatt.Absender("Test", "Weg 1", "96317 Kronach", "", "")
         fassung = mappe.Fassung(betreff="Test", anrede="Hallo,", absaetze=["Größe"])
-        brief, passt = blatt.anschreiben(fassung, ["Firma"], ab, "Test", None, datetime.now(), [])
+        brief, passt = blatt.anschreiben(fassung, ["Firma"], ab, None, datetime.now(), [])
         assert passt
+        assert [f.wort for f in rechtschreibung.pruefen("Ein Feler im Text")] == ["Feler"], "Wörterbuch"
         datei = os.path.join(ordner, "test.pdf")
         with open(datei, "wb") as f:
             f.write(brief)

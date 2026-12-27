@@ -2,7 +2,7 @@
 import io
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -25,11 +25,9 @@ anforderungen: Alle wichtigen Schlagwörter der Anzeige (Aufgaben, Kenntnisse, E
 
 Verwende jeden belegten begriff wörtlich mindestens einmal in Anschreiben, Kurzprofil oder Lebenslauf, natürlich eingebaut, nie als Aufzählung im Anschreiben.
 
-unterzeile: zwei bis drei Schwerpunkte der Person passend zur Stelle, durch Komma getrennt, höchstens 55 Zeichen, kein nicht erworbener Berufsabschluss.
-
 kurzprofil: 60 bis 90 Wörter, Ich-Form, auf diese Stelle zugeschnitten.
 
-lebenslauf: Alle Stationen übernehmen, keine weglassen, auch kurze und nicht fortgeführte. zeitraum, titel und firma wörtlich aus dem Lebenslauf. Je Abschnitt neueste zuerst. Abschnitte so benennen und ordnen, dass das für die Stelle Wichtigste oben steht. Bis zu 4 Punkte für passende Stationen, höchstens 1 für die übrigen, sprachlich auf die Anzeige ausgerichtet. kenntnisse: 3 bis 6 Bereiche, passende zuerst, Begriffe wörtlich aus Lebenslauf oder Angaben. Ziel sind zwei Seiten.
+lebenslauf: Alle Stationen übernehmen, keine weglassen, auch kurze und nicht fortgeführte. zeitraum, titel und firma wörtlich aus dem Lebenslauf. Je Abschnitt neueste zuerst. Abschnitte so benennen und ordnen, dass das für die Stelle Wichtigste oben steht. Bis zu 4 Punkte für passende Stationen, höchstens 1 für die übrigen, sprachlich auf die Anzeige ausgerichtet. Verwende in den Punkten die Wörter der Anzeige, wo sie dasselbe bezeichnen. kenntnisse: 3 bis 6 Bereiche, passende zuerst, Begriffe wörtlich aus Lebenslauf, Angaben oder belegten Anforderungen. Ziel sind zwei Seiten.
 
 zitate: bis zu 3 Sätze, die im Lebenslauf wörtlich als Zitat aus einem Zeugnis stehen und zur Stelle passen, mit Quelle. Sonst leer.
 
@@ -38,10 +36,10 @@ fassungen: genau drei Anschreiben mit klar verschiedenem Ansatz.
 2. Bezug: was an Aufgabe und Firma laut Anzeige konkret passt, danach die Belege.
 3. Knapp: höchstens 130 Wörter, nur das Entscheidende.
 - Natürliches, sachliches Deutsch. Keine Floskeln wie „hiermit bewerbe ich mich“, „mit großem Interesse“ oder „hochmotiviert“, keine Marketing-Sprache, keine Gedankenstriche, keine Platzhalter.
-- Sprache und Du oder Sie wie in der Anzeige. Bei Du als Anrede „Hallo Vorname Nachname,“ oder „Hallo zusammen,“.
+- Sprache wie in der Anzeige. Du oder Sie wie in <vorgaben>. Bei Du als Anrede „Hallo Vorname Nachname,“ oder „Hallo zusammen,“.
 - Fassung 1 und 2 haben 3 bis 5 Absätze und höchstens 260 Wörter. Kein Gruß und kein Name am Ende, das ergänzt das Programm.
 - Abgebrochene Ausbildungen und schlechte Noten nicht ansprechen. Fehlt eine wichtige Anforderung, sag kurz und ehrlich, was die Person stattdessen mitbringt.
-- Verfügbarkeit und Arbeitszeit nur, wenn sie in den Angaben stehen.
+- Steht unter <vorgaben> ein fester Schlusssatz, kommt er wörtlich in den letzten Absatz jeder Fassung. Sonst nichts zu Verfügbarkeit, Arbeitszeit oder Gehalt.
 - Betreff mit dem genauen Stellentitel und der Referenznummer, falls die Anzeige eine nennt.
 - Empfänger und Ansprechpartner nur, wenn sie wörtlich in der Anzeige stehen, sonst leer.
 
@@ -98,7 +96,6 @@ class Zitat(BaseModel):
 
 class Entwurf(BaseModel):
     anforderungen: list[Anforderung]
-    unterzeile: str
     kurzprofil: str
     lebenslauf: Lebenslauf
     zitate: list[Zitat]
@@ -136,6 +133,8 @@ class MappeFehler(Exception):
     pass
 
 
+TEILE = {"deckblatt": "Deckblatt", "anschreiben": "Anschreiben", "profil": "Profilseite", "lebenslauf": "Lebenslauf",
+         "zeugnisse": "Zeugnisse"}
 GEZEIGT = 18  # so viele Anforderungen stehen auf der Profilseite
 ANSATZ = ("Nachweis", "Bezug", "Knapp")
 
@@ -149,6 +148,23 @@ def _person(e, zeugnisse: list) -> str:
     liste = "\n".join(f"{i}: {z.stem}" for i, z in enumerate(zeugnisse, 1)) or "keine"
     return (f"<lebenslauf>\n{ohne_kontakt(e.profiltext, e)}\n</lebenslauf>\n<angaben>\n{e.angaben or 'keine'}\n"
             f"Wünsche: {wunschtext(e)}\n</angaben>\n<zeugnisse>\n{liste}\n</zeugnisse>")
+
+
+def _vorgaben(s, e) -> str:
+    from . import baukasten
+    zeilen = ["Anrede: " + ("Du" if baukasten.per_du(s, e) else "Sie")]
+    schluss = baukasten.angaben_saetze(s, e)
+    if schluss:
+        zeilen.append(f"Fester Schlusssatz: {schluss}")
+    if e.nicht_erwaehnen:
+        zeilen.append("Nicht erwähnen: " + ", ".join(e.nicht_erwaehnen))
+    if e.schwerpunkt:
+        station = next((z for z in baukasten.stationswahl(s, e) if z["kennung"] == e.schwerpunkt), None)
+        if station:
+            zeilen.append(f"Im Anschreiben zuerst nennen: {station['titel']}, {station['firma']}")
+    if not e.zeugniszitat:
+        zeilen.append("Im Anschreiben kein Zeugniszitat")
+    return "<vorgaben>\n" + "\n".join(zeilen) + "\n</vorgaben>"
 
 
 def _belegt(entwurf: Entwurf, s) -> None:
@@ -249,17 +265,22 @@ def _saeubern(entwurf: Entwurf, s, quelle: str) -> None:
     entwurf.anforderungen = [a for a in entwurf.anforderungen if normal(a.begriff) in anzeige]
     entwurf.zitate = [z for z in entwurf.zitate if normal(z.text) and normal(z.text) in person
                       and normal(z.quelle) in person][:3]
+    belegt = {normal(w) for a in entwurf.anforderungen if a.beleg.strip() for w in (a.begriff, _zeigewort(a.begriff))}
     for k in entwurf.lebenslauf.kenntnisse:
-        k.begriffe = [b for b in k.begriffe if normal(b) and normal(b) in person]
+        k.begriffe = [b for b in k.begriffe if normal(b) and (normal(b) in person or normal(b) in belegt)]
     entwurf.lebenslauf.kenntnisse = [k for k in entwurf.lebenslauf.kenntnisse if k.begriffe]
 
 
-def _texte(entwurf: Entwurf, mit_lebenslauf: bool = True) -> str:
-    cv = [f"{st.zeitraum} {st.titel}, {st.firma}: " + "; ".join(st.punkte)
-          for a in entwurf.lebenslauf.abschnitte for st in a.stationen]
-    cv += [f"{k.bereich}: " + ", ".join(k.begriffe) for k in entwurf.lebenslauf.kenntnisse]
-    belege = [f"{a.begriff}: {a.beleg}" for a in entwurf.anforderungen if a.beleg.strip()][:GEZEIGT]
-    return "\n".join([entwurf.unterzeile, entwurf.kurzprofil, *belege, *(cv if mit_lebenslauf else [])])
+def _texte(entwurf: Entwurf, teile=("profil", "lebenslauf")) -> str:
+    """Alles, was außer dem Anschreiben über die Person in der Mappe steht."""
+    inhalt = [entwurf.kurzprofil]
+    if "profil" in teile:
+        inhalt += [f"{a.begriff}: {a.beleg}" for a in entwurf.anforderungen if a.beleg.strip()][:GEZEIGT]
+    if "lebenslauf" in teile:
+        inhalt += [f"{st.zeitraum} {st.titel}, {st.firma}: " + "; ".join(st.punkte)
+                   for a in entwurf.lebenslauf.abschnitte for st in a.stationen]
+        inhalt += [f"{k.bereich}: " + ", ".join(k.begriffe) for k in entwurf.lebenslauf.kenntnisse]
+    return "\n".join(inhalt)
 
 
 def _entwerfen(s, e, ki, unterlagen: Unterlagen, melde) -> tuple:
@@ -274,7 +295,7 @@ def _entwerfen(s, e, ki, unterlagen: Unterlagen, melde) -> tuple:
         if e.lebenslauf_neu and not entwurf.lebenslauf.abschnitte:
             fehler.append("Im Profiltext sind keine Stationen erkennbar")
         return entwurf, baukasten.vergleichen(entwurf), fehler
-    anzeige, person = _anzeige(s), _person(e, unterlagen.zeugnisse)
+    anzeige, person = _anzeige(s), f"{_person(e, unterlagen.zeugnisse)}\n{_vorgaben(s, e)}"
     quelle, hinweis = f"{e.profiltext}\n{e.angaben}", ""
     for versuch in (1, 2):
         melde("Gemini schreibt alle Unterlagen" if versuch == 1 else "Gemini bessert nach")
@@ -287,7 +308,7 @@ def _entwerfen(s, e, ki, unterlagen: Unterlagen, melde) -> tuple:
         melde("Gemini vergleicht die Fassungen")
         briefe = "\n".join(f"<anschreiben nummer=\"{i}\">\n{f.betreff}\n{f.anrede}\n" + "\n\n".join(f.absaetze)
                            + "\n</anschreiben>" for i, f in enumerate(entwurf.fassungen, 1))
-        vergleich = ki.frage(PRUEFEN, f"{person}\n{anzeige}\n<unterlagen>\n{_texte(entwurf, e.lebenslauf_neu)}\n"
+        vergleich = ki.frage(PRUEFEN, f"{person}\n{anzeige}\n<unterlagen>\n{_texte(entwurf, ('profil', 'lebenslauf') if e.lebenslauf_neu else ('profil',))}\n"
                              f"</unterlagen>\n{briefe}", Vergleich, gruendlich=True)
         if len(vergleich.pruefungen) != 3:
             raise KiFehler("Der Vergleich ist unvollständig, bitte noch einmal")
@@ -306,17 +327,36 @@ def _zeigewort(begriff: str) -> str:
     return begriff[0].upper() + begriff[1:]
 
 
+def _absender(e) -> Absender:
+    geboren = re.search(r"geboren(?: am)?:?\s*(\d{1,2}\.\d{1,2}\.\d{4})", e.profiltext, re.I)
+    return Absender(e.name, e.strasse, e.plz_ort, e.telefon, e.mail, geboren.group(1) if geboren else "")
+
+
+def zeugnisse_passend(dateien: list, e, wahl: list) -> list:
+    """Ohne abgeschaltete Zeugnisse und ohne die von weggelassenen Firmen."""
+    from .baukasten import firmenworte_weg
+    worte = firmenworte_weg(wahl)
+    return [Path(z) for z in dateien if Path(z).name not in e.zeugnisse_aus
+            and not worte & set(normal(Path(z).stem.replace("_", " ")).split())]
+
+
 def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, heute=None) -> dict:
+    from . import baukasten
     heute = heute or datetime.now()
-    geboren = re.search(r"geboren(?: am)?:?\s*(\d{1,2}\.\d{1,2}\.\d{4})", e.profiltext)
-    ab = Absender(e.name, e.strasse, e.plz_ort, e.telefon, e.mail, geboren.group(1) if geboren else "")
     if not e.profiltext:
         raise MappeFehler("Der Profiltext ist leer. Bitte zuerst den Lebenslauf einlesen.")
-    if not ab.name or not ab.ort:
+    if not e.name or not e.plz_ort:
         raise MappeFehler("Name und Anschrift fehlen. Bitte unter „Unterlagen“ eintragen.")
     eigener = Path(unterlagen.lebenslauf) if unterlagen.lebenslauf else None
     if not e.lebenslauf_neu and not (eigener and eigener.exists()):
         raise MappeFehler("Der Lebenslauf fehlt. Bitte unter „Unterlagen“ wählen.")
+
+    # Weggelassenes kommt nirgends mehr vor, auch nicht im Anschreiben oder bei Gemini.
+    voll, wahl = e.profiltext, baukasten.stationswahl(s, e)
+    e = replace(e, profiltext=baukasten.ohne_stationen(voll, wahl))
+    weg = [z for z in wahl if not z["dabei"]]
+    unterlagen = replace(unterlagen, zeugnisse=zeugnisse_passend(unterlagen.zeugnisse, e, wahl))
+    melde(f"{len(wahl) - len(weg)} von {len(wahl)} Stationen passen, {len(unterlagen.zeugnisse)} Zeugnisse verfügbar")
 
     ausfall = ""
     try:
@@ -327,103 +367,180 @@ def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, he
 
     melde("PDFs werden gebaut")
     nummern = list(dict.fromkeys(n for n in entwurf.zeugnisse if 1 <= n <= len(unterlagen.zeugnisse)))
-    zeugnisse = [Path(unterlagen.zeugnisse[n - 1]) for n in nummern]
-    namen = [lesbar(z.stem) for z in zeugnisse]
-    belege = [(a.begriff, a.beleg) for a in entwurf.anforderungen if a.beleg.strip()]
-    zeilen = {}  # gleiche Belege zusammenfassen
-    for begriff, beleg in belege[:GEZEIGT]:
-        zeilen.setdefault(beleg, []).append(_zeigewort(begriff))
-    zeilen = [(", ".join(b), beleg) for beleg, b in zeilen.items()]
-    zitate = [(z.text, z.quelle) for z in entwurf.zitate 
-              if not any(z.text in beleg for _, beleg in zeilen)]
+    if e.zeugnisse_fest:
+        nummern = list(range(1, len(unterlagen.zeugnisse) + 1))
+    zeugnisse = [unterlagen.zeugnisse[n - 1] for n in nummern]
     hinweise = [f"Bitte prüfen, nicht belegt: {u}" for u in vergleich.unterlagen_unbelegt]
     if ausfall:
         hinweise.insert(0, ausfall)
-    profil = blatt.profil(ab, entwurf.unterzeile, entwurf.kurzprofil, zeilen, zitate)
+    if cv_fehler and ki:  # Gemini hat sich vertan, der Lebenslauf aus dem eigenen Text stimmt
+        try:
+            eigen = baukasten.entwerfen(s, e, unterlagen.zeugnisse).lebenslauf
+        except MappeFehler:
+            eigen = Lebenslauf(abschnitte=[], kenntnisse=[])
+        if eigen.abschnitte and not lebenslauf_pruefen(eigen, e.profiltext):
+            entwurf.lebenslauf, cv_fehler = eigen, []
+            hinweise.append("Der Lebenslauf von Gemini war fehlerhaft, deshalb kommt er aus deinem eigenen Text.")
     neu = e.lebenslauf_neu and not cv_fehler
-    if neu:
-        cv = blatt.lebenslauf(ab, entwurf.unterzeile, entwurf.lebenslauf)
-    elif eigener and eigener.exists():
-        cv = eigener
-        if cv_fehler:
-            hinweise.append("Der neu geschriebene Lebenslauf war fehlerhaft, deshalb liegt deine eigene PDF bei.")
-    else:
-        raise MappeFehler("Der neu geschriebene Lebenslauf war fehlerhaft: " + "; ".join(cv_fehler[:3]))
-    seite, inhalt = 2, []
-    for bezeichnung, teil in (("Anschreiben", b""), ("Profil", profil), ("Lebenslauf", cv), *zip(namen, zeugnisse)):
-        inhalt.append((bezeichnung, seite))
-        seite += seitenzahl(teil) if teil else 1
-    deckblatt = blatt.deckblatt(ab, kurztitel(s["titel"], s["firma"]), s["firma"], entwurf.unterzeile, inhalt)
+    if cv_fehler and "lebenslauf" in e.teile:
+        if not (eigener and eigener.exists()):
+            raise MappeFehler("Der neu geschriebene Lebenslauf war fehlerhaft: " + "; ".join(cv_fehler[:3]))
+        hinweise.append("Der neu geschriebene Lebenslauf war fehlerhaft, deshalb liegt deine eigene PDF bei.")
+    if weg:
+        selbst = [z for z in weg if z["grund"] != "von dir festgelegt"]
+        if selbst:
+            hinweise.append("Aus dem Lebenslauf weggelassen: " + "; ".join(f"{z['titel']}, {z['firma']} ({z['grund']})" for z in selbst))
+        if not neu:
+            hinweise.append("Deine eigene Lebenslauf-PDF liegt unverändert bei, dort stehen die weggelassenen Stationen noch.")
+        for luecke in baukasten.luecken(wahl, heute):
+            hinweise.append(f"Dadurch ist {luecke} offen. Fragt jemand danach, ehrlich antworten.")
 
-    basis = f"{heute:%Y-%m-%d}_{dateiname(s['firma'])}_{dateiname(s['titel'])}"
-    ordner, nr = ziel / basis, 2
+    ordner, nr = ziel / f"{heute:%Y-%m-%d}_{dateiname(s['firma'])}_{dateiname(s['titel'])}", 2
+    basis = ordner.name
     while ordner.exists():
         ordner, nr = ziel / f"{basis}_{nr}", nr + 1
     ordner.mkdir(parents=True)
-    ergebnisse = []
+    fassungen = []
     for i, (f, p) in enumerate(zip(entwurf.fassungen, vergleich.pruefungen), 1):
-        brief, passt = blatt.anschreiben(f, entwurf.empfaenger, ab, entwurf.unterzeile, unterlagen.unterschrift, heute,
-                                         ["Profil", "Lebenslauf", *namen])
-        maengel = [f"Nicht belegt: {u}" for u in p.unbelegt]
-        if not passt:
-            maengel.append("Das Anschreiben passt nicht auf eine Seite")
-        brieftext = "\n\n".join([f.betreff, f.anrede, *f.absaetze])
-        if PLATZHALTER.search(brieftext):
-            maengel.append("Im Text steht ein Platzhalter")
-        gesamt = normal(f"{brieftext} {_texte(entwurf, neu)} {'' if neu else e.profiltext}")
-        offen = [a.begriff for a in entwurf.anforderungen if a.beleg.strip() and fehlt(a.begriff, gesamt)]
-        datei = f"Bewerbung_{dateiname(ab.name)}_{dateiname(s['firma'])}_Fassung{i}.pdf"
-        seiten = zusammenfuegen([deckblatt, brief, profil, cv, *zeugnisse], ordner / datei)
         werte = [max(0, min(100, w)) for w in (p.passung, p.konkret, p.sprache)]
-        ergebnisse.append({
-            "ansatz": ANSATZ[i - 1], "datei": datei, "seiten": seiten,
+        fassungen.append({
+            "ansatz": ANSATZ[i - 1], "datei": f"Bewerbung_{dateiname(e.name)}_{dateiname(s['firma'])}_Fassung{i}.pdf",
             "note": round(0.45 * werte[0] + 0.3 * werte[1] + 0.25 * werte[2]),
-            "passung": werte[0], "konkret": werte[1], "sprache": werte[2], "maengel": maengel,
-            "abgedeckt": len(belege) - len(offen), "nicht_genannt": offen,
-            "staerke": p.staerke, "schwaeche": p.schwaeche, "text": brieftext, "anrede": f.anrede})
-    ergebnis = {
+            "passung": werte[0], "konkret": werte[1], "sprache": werte[2], "unbelegt": p.unbelegt,
+            "staerke": p.staerke, "schwaeche": p.schwaeche, "text": "\n\n".join([f.betreff, f.anrede, *f.absaetze]),
+            "anrede": f.anrede})
+    erg = {
         "titel": s["titel"], "firma": s["firma"], "stellentyp": entwurf.stellentyp, "ohne_ki": ki is None,
-        "beste": beste_wahl(ergebnisse), "begruendung": vergleich.begruendung,
-        "bewerbungsweg": entwurf.bewerbungsweg, "fehlend": entwurf.fehlende_unterlagen,
-        "keywords": len(entwurf.anforderungen),
+        "begruendung": vergleich.begruendung, "bewerbungsweg": entwurf.bewerbungsweg,
+        "fehlend": entwurf.fehlende_unterlagen, "keywords": len(entwurf.anforderungen),
         "ohne_beleg": [a.begriff for a in entwurf.anforderungen if not a.beleg.strip()], "hinweise": hinweise,
-        "weggelassen": [lesbar(Path(z).stem) for z in unterlagen.zeugnisse if Path(z) not in zeugnisse],
-        "brief": {"empfaenger": entwurf.empfaenger, "unterzeile": entwurf.unterzeile, "datum": heute.isoformat(),
-                  "anlagen": ["Profil", "Lebenslauf", *namen]},
-        "kurze_anzeige": len(s["beschreibung"]) < 400, "fassungen": ergebnisse}
-    (ordner / "vergleich.json").write_text(json.dumps(ergebnis, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {**ergebnis, "ordner": str(ordner)}
+        "weggelassen": [lesbar(Path(z).stem) for z in unterlagen.zeugnisse if z not in zeugnisse],
+        "kurze_anzeige": len(s["beschreibung"]) < 400, "datum": heute.isoformat(), "fassungen": fassungen,
+        "entwurf": entwurf.model_dump(exclude={"fassungen"}), "eigene_pdf": "" if neu else str(eigener),
+        "anzeige": f"{s['titel']} {s['firma']} {s['ort']} {s['beschreibung']}",
+        "vorgaben": {"stationen": {z["kennung"]: "immer" if z["dabei"] else "nie" for z in wahl},
+                     **{k: getattr(e, k) for k in ("anrede", "schwerpunkt", "zeugniszitat", "nicht_erwaehnen")}},
+        "aussehen": {"design": e.design, "farbe": e.farbe, "schrift": e.schrift, "teile": list(e.teile),
+                     "zeugnisse": [str(z) for z in zeugnisse]}}
+    _setzen(ordner, erg, e)
+    erg["beste"] = beste_wahl(fassungen)
+    _sichern(ordner, erg)
+    return {**erg, "ordner": str(ordner)}
+
+
+def _sichern(ordner: Path, erg: dict) -> None:
+    (ordner / "vergleich.json").write_text(json.dumps({k: v for k, v in erg.items() if k != "ordner"}, ensure_ascii=False,
+                                                      indent=2), encoding="utf-8")
+
+
+def brief_teilen(text: str) -> list:
+    return [t.strip() for t in re.split(r"\n\s*\n", text.strip()) if t.strip()]
+
+
+def _setzen(ordner: Path, erg: dict, e, nur=None) -> None:
+    """Aus Texten und Gestaltung die PDFs machen. nur: Nummer der Fassung, sonst alle."""
+    aussehen, ab = erg["aussehen"], _absender(e)
+    entwurf = Entwurf(**erg["entwurf"], fassungen=[])
+    stil = blatt.Stil(aussehen["design"], aussehen["farbe"], aussehen["schrift"])
+    teile = [t for t in aussehen["teile"] if t in TEILE]
+    zeugnisse = [Path(z) for z in aussehen["zeugnisse"]] if "zeugnisse" in teile else []
+    fehlen = [z.name for z in zeugnisse if not z.exists()]
+    if fehlen:
+        raise MappeFehler("Datei nicht mehr da: " + ", ".join(fehlen))
+    if not teile or teile == ["zeugnisse"] and not zeugnisse:
+        raise MappeFehler("Mindestens ein Teil muss in der Mappe sein.")
+    fest = {}
+    if "profil" in teile:
+        belege, zeilen = [(a.begriff, a.beleg) for a in entwurf.anforderungen if a.beleg.strip()], {}
+        for begriff, beleg in belege[:GEZEIGT]:  # gleiche Belege zusammenfassen
+            zeilen.setdefault(beleg, []).append(_zeigewort(begriff))
+        zeilen = [(", ".join(b), beleg) for beleg, b in zeilen.items()]
+        zitate = [(z.text, z.quelle) for z in entwurf.zitate if not any(z.text in beleg for beleg, _ in zeilen)]
+        fest["profil"] = blatt.profil(ab, entwurf.kurzprofil, zeilen, zitate, stil)
+    if "lebenslauf" in teile:
+        fest["lebenslauf"] = Path(erg["eigene_pdf"]) if erg["eigene_pdf"] else blatt.lebenslauf(
+            ab, entwurf.lebenslauf, stil, "" if "profil" in teile else entwurf.kurzprofil)
+    namen = [lesbar(z.stem) for z in zeugnisse]
+
+    def folge(ohne=()):
+        return [n for t in teile if t not in ohne for n in (namen if t == "zeugnisse" else [TEILE[t]])]
+    anlagen = folge(("deckblatt", "anschreiben"))
+    if "deckblatt" in teile:
+        fest["deckblatt"] = blatt.deckblatt(ab, kurztitel(erg["titel"], erg["firma"]), erg["firma"], folge(("deckblatt",)), stil)
+    unterschrift = Path(e.unterschrift) if e.unterschrift and Path(e.unterschrift).exists() else None
+    laengen = {t: sum(map(seitenzahl, zeugnisse)) if t == "zeugnisse" else seitenzahl(fest[t]) if t in fest else 1 for t in teile}
+    erg["seiten"] = {t: sum(laengen[v] for v in teile[:i]) for i, t in enumerate(teile)}
+    schon = normal(_texte(entwurf, () if erg["eigene_pdf"] else teile))
+    belegt = [a.begriff for a in entwurf.anforderungen if a.beleg.strip()]
+    for i, f in enumerate(erg["fassungen"]):
+        if nur is not None and i != nur:
+            continue
+        betreff, anrede, *absaetze = brief_teilen(f["text"])
+        brief, passt = blatt.anschreiben(Fassung(betreff=betreff, anrede=anrede, absaetze=absaetze), entwurf.empfaenger, ab,
+                                         unterschrift, datetime.fromisoformat(erg["datum"]), anlagen, stil)
+        seiten = []
+        for t in teile:
+            seiten += zeugnisse if t == "zeugnisse" else [brief if t == "anschreiben" else fest[t]]
+        datei, neu = ordner / f["datei"], ordner / (f["datei"] + ".neu")
+        f["seiten"] = zusammenfuegen(seiten, neu)
+        try:
+            neu.replace(datei)
+        except PermissionError:
+            neu.unlink(missing_ok=True)
+            raise MappeFehler("Die PDF ist noch in einem anderen Programm offen. Bitte dort schließen.") from None
+        f["maengel"] = [f"Nicht belegt: {u}" for u in f["unbelegt"]]
+        if not passt:
+            f["maengel"].append("Das Anschreiben passt nicht auf eine Seite")
+        if PLATZHALTER.search(f["text"]):
+            f["maengel"].append("Im Text steht ein Platzhalter")
+        gesamt = f"{normal(f['text'])} {schon} {normal(e.profiltext) if erg['eigene_pdf'] else ''}"
+        f["nicht_genannt"] = [b for b in belegt if fehlt(b, gesamt)]
+        f["abgedeckt"] = len(belegt) - len(f["nicht_genannt"])
+
+
+def _oeffnen(ordner: str) -> dict:
+    erg = laden(ordner)
+    if not erg or "entwurf" not in erg:
+        raise MappeFehler("Diese Mappe ist zu alt zum Bearbeiten, bitte neu bauen.")
+    return erg
 
 
 def brief_aendern(ordner: str, nr: int, text: str, e) -> dict:
-    """Geänderten Text übernehmen. Das Anschreiben ist immer Seite 2, nur sie wird ersetzt."""
-    from pypdf import PdfReader, PdfWriter
-    erg = laden(ordner)
-    if not erg or not erg.get("brief"):
-        raise MappeFehler("Diese Mappe ist zu alt zum Bearbeiten, bitte neu bauen.")
-    teile = [t.strip() for t in re.split(r"\n\s*\n", text.strip()) if t.strip()]
+    """Geänderten Text des Anschreibens übernehmen."""
+    erg = _oeffnen(ordner)
+    teile = brief_teilen(text)
     if len(teile) < 3:
         raise MappeFehler("Es braucht Betreff, Anrede und Text, jeweils mit einer Leerzeile dazwischen.")
-    b, f = erg["brief"], erg["fassungen"][nr]
-    fassung = Fassung(betreff=teile[0], anrede=teile[1], absaetze=teile[2:])
-    ab = Absender(e.name, e.strasse, e.plz_ort, e.telefon, e.mail)
-    unterschrift = Path(e.unterschrift) if e.unterschrift else None
-    brief, passt = blatt.anschreiben(fassung, b["empfaenger"], ab, b["unterzeile"], unterschrift,
-                                     datetime.fromisoformat(b["datum"]), b["anlagen"])
-    datei = Path(ordner) / f["datei"]
-    w = PdfWriter(clone_from=PdfReader(io.BytesIO(datei.read_bytes())))
-    w.insert_page(PdfReader(io.BytesIO(brief)).pages[0], 1)
-    w.remove_page(2)
-    neu = datei.with_suffix(".neu")
-    with open(neu, "wb") as ziel:
-        w.write(ziel)
-    neu.replace(datei)
-    f["maengel"] = [] if passt else ["Das Anschreiben passt nicht auf eine Seite"]
-    if PLATZHALTER.search(text):
-        f["maengel"].append("Im Text steht ein Platzhalter")
-    f.update(text="\n\n".join(teile), anrede=teile[1], geaendert=True)
-    (Path(ordner) / "vergleich.json").write_text(json.dumps({k: v for k, v in erg.items() if k != "ordner"},
-                                                             ensure_ascii=False, indent=2), encoding="utf-8")
+    erg["fassungen"][nr].update(text="\n\n".join(teile), anrede=teile[1], geaendert=True, unbelegt=[])
+    _setzen(Path(ordner), erg, e, nr)
+    _sichern(Path(ordner), erg)
+    return erg
+
+
+def lebenslauf_text(erg: dict) -> str:
+    from .baukasten import als_text
+    return als_text(Lebenslauf(**erg["entwurf"]["lebenslauf"]), erg["entwurf"]["kurzprofil"])
+
+
+def lebenslauf_aendern(ordner: str, text: str, e) -> tuple:
+    """Profil und Lebenslauf dieser Mappe ändern. Gibt (Mappe, Abweichungen vom eigenen Lebenslauf) zurück."""
+    from .baukasten import lebenslauf_lesen
+    erg = _oeffnen(ordner)
+    cv, profil = lebenslauf_lesen(text, "")
+    if not cv.abschnitte:
+        raise MappeFehler("Keine Station erkannt. Überschriften in Großbuchstaben, darunter Zeilen wie „01/2024 – 02/2025 Kundenberater“.")
+    erg["entwurf"].update(lebenslauf=cv.model_dump(), kurzprofil=profil)
+    erg["eigene_pdf"] = ""
+    _setzen(Path(ordner), erg, e)
+    _sichern(Path(ordner), erg)
+    return erg, [f for f in lebenslauf_pruefen(cv, e.profiltext) if not f.endswith("fehlt")]
+
+
+def aussehen_aendern(ordner: str, aussehen: dict, e) -> dict:
+    erg = _oeffnen(ordner)
+    erg["aussehen"].update(aussehen)
+    _setzen(Path(ordner), erg, e)
+    _sichern(Path(ordner), erg)
     return erg
 
 

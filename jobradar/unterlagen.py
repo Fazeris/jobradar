@@ -36,6 +36,21 @@ def dateien_ablegen(ordner: Path, e, name: str, dateien: list) -> None:
     ablegen(ordner, e, name, inhalte)
 
 
+def zeugnisse_ergaenzen(ordner: Path, e, dateien: list) -> None:
+    """Neue Zeugnisse zu den vorhandenen. Gleicher Name ersetzt."""
+    ziel = ordner / "unterlagen" / "zeugnisse"
+    try:
+        ziel.mkdir(parents=True, exist_ok=True)
+        for d in map(Path, dateien):
+            neu = ziel / d.name
+            if d.resolve() != neu.resolve():
+                neu.write_bytes(d.read_bytes())
+            if str(neu) not in e.zeugnisse:
+                e.zeugnisse.append(str(neu))
+    except OSError as f:
+        raise UnterlagenFehler(f"Datei nicht übernommen: {f}") from None
+
+
 def profil_lesen(e, datei: str) -> None:
     """Text, Suchbegriffe, Kenntnisse und Kontaktdaten aus dem Lebenslauf. Vorhandenes bleibt."""
     try:

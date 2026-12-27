@@ -6,6 +6,7 @@ from qfluentwidgets import (Action, FluentIcon, FluentWindow, NavigationItemPosi
                             setTheme, setThemeColor)
 
 from .. import unterlagen
+from .bauen import Bauen
 from .bewerbungen import Bewerbungen
 from .dialoge import NeueStelle, Versand
 from .einstellungen import Einstellungsseite
@@ -255,7 +256,16 @@ class Fenster(FluentWindow):
         if grund:
             self.einstellung("unterlagen")
             return self.hinweis("Es fehlt noch etwas", grund, "warning", 8000)
-        self.kern.bauen(ids)
+        aenderung = None
+        if len(ids) == 1:
+            self.dialog = Bauen(self, self.kern.speicher.eine(ids[0]))
+            ja = self.dialog.exec()
+            aenderung = self.dialog.aenderung() if ja else None
+            self.dialog = None
+            if not ja:
+                return
+            self.seiten["einstellungen"].auffrischen()
+        self.kern.bauen(ids, aenderung)
         self.hinweis("Mappe wird gebaut" if len(ids) == 1 else f"{len(ids)} Mappen werden gebaut", "Meldet sich, wenn sie fertig ist.", "info")
 
     def mappe_zeigen(self, id_):
@@ -268,6 +278,7 @@ class Fenster(FluentWindow):
             m.id = 0
         if m.isVisible():
             m.zeige(id_)
+            return self.hinweis("Mappe fertig", erg["titel"][:60], dauer=2500)
         k = PushButton("Ansehen")
         k.clicked.connect(lambda: self.mappe_zeigen(id_))
         if self.isVisible():

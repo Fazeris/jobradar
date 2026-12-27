@@ -3,10 +3,10 @@ import html
 import re
 from datetime import date
 
-from PySide6.QtCore import QAbstractListModel, QItemSelection, QItemSelectionModel, QModelIndex, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetrics, QPainter
-from PySide6.QtWidgets import QListView, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QWidget
-from qfluentwidgets import (CaptionLabel, ComboBox, DropDownPushButton, FluentIcon, IndeterminateProgressBar, PlainTextEdit,
+from PySide6.QtCore import QAbstractListModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtWidgets import QListView, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QToolTip, QWidget
+from qfluentwidgets import (CaptionLabel, ComboBox, DropDownPushButton, FlowLayout, FluentIcon, IndeterminateProgressBar, PlainTextEdit,
                             PrimaryPushButton, PushButton, RoundMenu, Action, SearchLineEdit, SegmentedWidget,
                             SmoothScrollDelegate, SubtitleLabel, TextBrowser, TogglePushButton, TransparentToolButton,
                             isDarkTheme, themeColor)
@@ -105,7 +105,21 @@ class Zeichner(QStyledItemDelegate):
             if inhalt and x + b <= links + breite:
                 marke(p, QRectF(x, r.top() + 51, b, 19), inhalt, QColor(farbe), f)
                 x += b + 5
+        if drueber:
+            x = kreuz(o.rect)
+            p.setBrush(QColor(128, 128, 128, 50))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(x)
+            p.setPen(QPen(textfarbe(), 1.6))
+            m = x.adjusted(8, 8, -8, -8)
+            p.drawLine(m.topLeft(), m.bottomRight())
+            p.drawLine(m.topRight(), m.bottomLeft())
         p.restore()
+
+
+def kreuz(zeile) -> QRectF:
+    """Fläche zum Verwerfen rechts in der Zeile"""
+    return QRectF(zeile.right() - 44, zeile.top() + 42, 26, 26)
 
 
 class Liste(QListView):
@@ -132,14 +146,35 @@ class Liste(QListView):
                 self.setCurrentIndex(i)
             stellenmenue(self.seite.fenster, self.ids()).exec(ev.globalPos())
 
+    def _auf_kreuz(self, ev):
+        i = self.indexAt(ev.position().toPoint())
+        return i if i.isValid() and ev.button() == Qt.LeftButton and kreuz(self.visualRect(i)).contains(ev.position()) else None
+
+    def mousePressEvent(self, ev):
+        i = self._auf_kreuz(ev)
+        if not i:
+            return super().mousePressEvent(ev)
+        z = i.data(ZEILE)
+        self.seite.fenster.status([z["id"]], "neu" if z["status"] == "ausgeblendet" else "ausgeblendet")
+
     def mouseDoubleClickEvent(self, ev):
-        if ev.button() == Qt.LeftButton and self.ids():
-            self.seite.fenster.anzeige(self.ids()[0])
+        if ev.button() == Qt.LeftButton and self.ids() and not self._auf_kreuz(ev):
+            self.seite.detail.reiter.setCurrentItem("anzeige")
+
+    def viewportEvent(self, ev):
+        if ev.type() == QEvent.ToolTip:
+            i = self.indexAt(ev.pos())
+            if i.isValid() and kreuz(self.visualRect(i)).contains(ev.pos()):
+                QToolTip.showText(ev.globalPos(), "Verwerfen oder zurückholen")
+                return True
+        return super().viewportEvent(ev)
 
     def keyPressEvent(self, ev):
         ids, f = self.ids(), self.seite.fenster
         if ids and ev.key() in (Qt.Key_Return, Qt.Key_Enter):
-            f.versenden(ids[0]) if ev.modifiers() & Qt.ControlModifier else f.anzeige(ids[0])
+            f.versenden(ids[0]) if ev.modifiers() & Qt.ControlModifier else self.seite.detail.reiter.setCurrentItem("anzeige")
+        elif ids and ev.key() == Qt.Key_B and ev.modifiers() & Qt.ControlModifier:
+            f.anzeige(ids[0])
         elif ids and ev.key() == Qt.Key_Delete:
             f.status(ids, "ausgeblendet")
         elif ids and ev.key() == Qt.Key_M and ev.modifiers() & Qt.ControlModifier:
@@ -181,7 +216,6 @@ class Stellen(QWidget):
         neu = TransparentToolButton(FluentIcon.ADD)
         neu.setToolTip("Stelle von LinkedIn, Indeed oder woanders einfügen (Strg+N)")
         neu.clicked.connect(fenster.stelle_einfuegen)
-        from qfluentwidgets import FlowLayout
         streifen = QWidget()
         fluss = FlowLayout(streifen)
         fluss.setContentsMargins(0, 0, 0, 0)
@@ -300,7 +334,10 @@ class Detail(QStackedWidget):
         self.schild, self.hinweis = Schild(), text("", CaptionLabel, umbruch=True)
         self.hinweis.setTextColor(QColor("#B45309"), QColor("#FBBF24"))
         self.k_mappe, self.k_senden = PrimaryPushButton(FluentIcon.ADD_TO, "Mappe bauen"), PushButton(FluentIcon.SEND, "Bewerben")
-        self.k_anzeige = PushButton(FluentIcon.LINK, "Anzeige")
+        self.k_anzeige = PushButton(FluentIcon.LINK, "Im Browser öffnen")
+        self.k_weg = PushButton(FluentIcon.DELETE, "Verwerfen")
+        self.k_weg.setToolTip("Passt nicht (Entf). Lässt sich rückgängig machen.")
+        self.k_weg.clicked.connect(lambda: fenster.status([self.s["id"]], "neu" if self.s["status"] == "ausgeblendet" else "ausgeblendet"))
         self.k_status = DropDownPushButton(FluentIcon.TAG, "Status")
         self.k_mehr = TransparentToolButton(FluentIcon.MORE)
         self.k_mehr.setToolTip("Mehr (auch per Rechtsklick)")
@@ -329,7 +366,12 @@ class Detail(QStackedWidget):
                      abstand=16)
         oben.setAlignment(self.note, Qt.AlignTop)
         oben.setAlignment(self.k_mehr, Qt.AlignTop)
-        k = karte(oben, 4, zeile(self.k_mappe, self.k_senden, self.k_anzeige, self.k_status, None), self.baustand, self.balken,
+        leiste = QWidget()
+        fluss = FlowLayout(leiste)
+        fluss.setContentsMargins(0, 0, 0, 0)
+        for w in (self.k_mappe, self.k_senden, self.k_weg, self.k_status, self.k_anzeige):
+            fluss.addWidget(w)
+        k = karte(oben, 4, leiste, self.baustand, self.balken,
                   4, zeile(self.reiter, None), (self.inhalt, 1), rand=(22, 20, 22, 18), abstand=8)
         self.nichts = Leer(FluentIcon.SEARCH, "Keine Stelle ausgewählt", "Links eine Stelle anklicken.")
         self.addWidget(k)
@@ -344,7 +386,7 @@ class Detail(QStackedWidget):
         self.s = s
         if not s:
             self.nichts.titel.setText(f"{anzahl} Stellen ausgewählt" if anzahl > 1 else "Keine Stelle ausgewählt")
-            self.nichts.hinweis.setText("Rechtsklick auf die Auswahl: Status setzen, Mappen bauen oder ausblenden."
+            self.nichts.hinweis.setText("Rechtsklick auf die Auswahl: Status setzen, Mappen bauen oder verwerfen."
                                         if anzahl > 1 else "Links eine Stelle anklicken.")
             self.nichts.passen()
             self.setCurrentIndex(1)
@@ -361,6 +403,7 @@ class Detail(QStackedWidget):
         self.k_mappe.setText("Mappe ansehen" if s["mappe"] else "Mappe bauen")
         self.k_mappe.setIcon(FluentIcon.DOCUMENT if s["mappe"] else FluentIcon.ADD_TO)
         self.k_anzeige.setEnabled(bool(s["url"]))
+        self.k_weg.setText("Zurückholen" if s["status"] == "ausgeblendet" else "Verwerfen")
         self.k_status.setText(STATUS[s["status"]])
         m = RoundMenu(parent=self)
         for k, name in STATUS.items():
@@ -390,7 +433,7 @@ class Detail(QStackedWidget):
     def _anzeige(self) -> str:
         roh = self.s["beschreibung"]
         if not roh:
-            return "<p>Zu dieser Stelle ist kein Text geladen. Bitte die Anzeige öffnen.</p>"
+            return "<p>Zu dieser Stelle ist kein Text geladen. Mit „Im Browser öffnen“ geht es zur Seite.</p>"
         inhalt = html.escape(roh)
         farbe = "rgba(251,146,60,0.30)" if isDarkTheme() else "#FFE3D1"
         worte = sorted((html.escape(k) for k in self._treffer()), key=len, reverse=True)

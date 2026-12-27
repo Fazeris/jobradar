@@ -6,16 +6,17 @@ import email.policy
 import imaplib
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.utils import getaddresses
 
-from .modell import normal, ohne_html
+from .modell import Stelle, kurztitel, normal, ohne_html
 
 SERVER = "imap.gmail.com"
 # Gmail sucht selbst, übertragen werden nur die Treffer. Newsletter der Jobbörsen bleiben draußen.
 WERBUNG = ("app.instaffo.com", "my.jobs.ch", "hiring.amazon", "jobagent.jobvector.de", "myworkday.com",
-           "email.hays.com", "news.bundeswehrkarriere.de", "jobalert.indeed.com", "alert.indeed.com")
+           "email.hays.com", "messages-noreply@linkedin.com", "jobalerts-noreply@linkedin.com", "news.bundeswehrkarriere.de", "jobalert.indeed.com", "alert.indeed.com")
 ANFRAGE = ("newer_than:1y -in:drafts -in:chats " + " ".join(f"-from:{w}" for w in WERBUNG) +
            " {subject:bewerbung subject:initiativbewerbung subject:bewerbungsstatus subject:beworben "
            "subject:eingangsbestätigung subject:vorstellungsgespräch subject:auswahlverfahren subject:applying "
@@ -23,11 +24,12 @@ ANFRAGE = ("newer_than:1y -in:drafts -in:chats " + " ".join(f"-from:{w}" for w i
            '"deiner bewerbung" "ihre bewerbungsunterlagen" "ihren bewerbungsunterlagen" '
            '"thank you for applying" "your application"}')
 HOECHSTENS = 1000
-REGELN = 2  # erhöhen, wenn Suche oder Erkennung sich ändern, dann wird einmal neu gelesen
+REGELN = 3  # erhöhen, wenn Suche oder Erkennung sich ändern, dann wird einmal neu gelesen
 ANFANG = 40_000  # Bytes je Mail, der Text steht vorn, Anhänge werden nicht geladen
 FRISCH = timedelta(days=120)  # ältere Bewerbungen gelten nur noch als Hinweis auf die Firma
 
-UNFERTIG = re.compile(r"unvollst|abschlie(ß|ss)en|application key|incomplete|nicht abgeschlossen", re.I)
+UNFERTIG = re.compile(r"unvollst|abschlie(ß|ss)en|application key|incomplete|nicht abgeschlossen"
+                      r"|vergiss nicht|noch interessiert|jobs? f(ü|ue)r dich|neue stellen|offene stellen", re.I)
 BESTAETIGT = re.compile(
     r"dank\w* f(ü|ue)r (ihre|deine|die (zusendung|(ü|ue)bersendung|einsendung))[\w\s-]{0,40}bewerb"
     r"|(eingang|erhalt)\w* (ihrer|deiner|der) bewerb|bewerbung\w*[^.\n]{0,60}(erhalten|eingegangen|angekommen)"
@@ -102,7 +104,8 @@ def lesen(uid: int, datum: str, gesendet: bool, roh: bytes) -> Mail:
         # Zitierte eigene Bewerbungen nennen frühere Arbeitgeber, die zählen nicht.
         zitat = ZITAT.search(text)
         text = text[:zitat.start()] if zitat else text
-    text = text[:6000]
+    # StepStone hängt an die Bestätigung Werbung für andere Stellen, deren Firmen zählen nicht.
+    text = re.split(r"Erhöhe deine Chancen|Du passt auch gut zu|Ähnliche (?:Jobs|Stellen)", text)[0][:6000]
     if UNFERTIG.search(betreff):
         zaehlt = False
     elif gesendet:
@@ -288,19 +291,101 @@ def antworten_uebernehmen(speicher, neue: list) -> int:
     return anzahl
 
 
+# Jobbörsen ----------------------------------------------------------------
+# Indeed und StepStone haben keine Schnittstelle für Bewerber, bestätigen aber jede Bewerbung per Mail.
+BESTAETIGUNG = ((r"^Bewerbung über Indeed: (?P<titel>.+)$", "Indeed"),
+                (r"\bdeine Bewerbung als (?P<titel>.+) ist raus\b", "StepStone"),
+                (r"\b(?:Bewerbung|application) (?:wurde |was sent )?(?:an|to) (?P<firma>.+?)(?: gesendet)?$", "LinkedIn"))
+NEUES = re.compile(r"^(?:Neuigkeiten zu (?:Ihrer|deiner) Bewerbung von|An update on your application from) (?P<firma>.+)$")
+STELLE = re.compile(r"Bewerbung (?:auf die Stelle )?als (?P<titel>.{4,140}?) bei ", re.S)
+BOERSEN = {"indeed.com": "Indeed", "stepstone.de": "StepStone", "linkedin.com": "LinkedIn"}
+
+
+def boersenmail(m) -> dict | None:
+    """Was eine Mail von Indeed, StepStone oder LinkedIn über eine Bewerbung sagt."""
+    adressen = re.findall(r"@([\w.-]+)>", m.gegenueber.lower())
+    boerse = next((n for d, n in BOERSEN.items() if any(a == d or a.endswith("." + d) for a in adressen)), "")
+    if not boerse or m.gesendet or not m.bewerbung:
+        return None
+    for muster, quelle in BESTAETIGUNG:
+        t = re.search(muster, m.betreff, re.I)
+        if t and quelle == boerse:
+            werte = t.groupdict()
+            return {"quelle": boerse, "neu": True, "titel": (werte.get("titel") or "Bewerbung über LinkedIn").strip(),
+                    "firma": (werte.get("firma") or "").strip()}
+    t = NEUES.search(m.betreff)
+    if t:
+        titel = STELLE.search(" ".join(m.text.split()))
+        return {"quelle": boerse, "neu": False, "titel": titel.group("titel").strip() if titel else "", "firma": t.group("firma").strip()}
+    return None
+
+
+def _gleicher_titel(a: str, b: str) -> bool:
+    return normal(kurztitel(a)) == normal(kurztitel(b))
+
+
+def boersen_uebernehmen(speicher, mails: list) -> tuple:
+    """Bewerbungen aus den Mails der Jobbörsen eintragen und ihren Stand nachführen. (eingetragen, geändert)"""
+    neu = geaendert = 0
+    for m in sorted(mails, key=lambda m: (m.datum, m.uid)):
+        b = boersenmail(m)
+        # Jede Mail zählt einmal, auch wenn das Postfach später neu gelesen wird
+        erledigt = f"boerse:{m.datum}:{m.uid}"
+        if not b or speicher.merker(erledigt):
+            continue
+        speicher.merken(erledigt, "ja")
+        alle = speicher.alle()
+        if b["neu"]:
+            schluessel = f"{m.datum}-{m.uid}"
+            passend = [s for s in alle if s["status"] in ("neu", "interessant") and _gleicher_titel(s["titel"], b["titel"])
+                       and s["gefunden"][:10] <= m.datum]
+            if len(passend) == 1:
+                speicher.status_setzen(passend[0]["id"], "beworben", f"Beworben über {b['quelle']}", m.datum)
+            else:
+                speicher.anlegen(Stelle(b["quelle"], schluessel, b["titel"], b["firma"], datum=m.datum), 50, "Aus deiner Mail übernommen")
+                id_ = next(s["id"] for s in speicher.alle() if s["quelle"] == b["quelle"] and s["quelle_id"] == schluessel)
+                speicher.status_setzen(id_, "beworben", f"Beworben über {b['quelle']}", m.datum)
+                speicher.gemeldet([id_])
+            neu += 1
+            continue
+        offen = [s for s in alle if s["status"] in ("beworben", "antwort") and (s["beworben_am"] or "0") <= m.datum
+                 and b["titel"] and _gleicher_titel(s["titel"], b["titel"])
+                 and (not s["firma"] or firmenkern(s["firma"]) == firmenkern(b["firma"]))]
+        if not offen:
+            continue
+        s = max(offen, key=lambda s: (bool(s["firma"]), s["beworben_am"]))
+        if not s["firma"]:
+            speicher.firma_setzen(s["id"], b["firma"])
+        status = {"Einladung": "antwort", "Absage": "absage"}.get(mailart(vars(m)))
+        if status and status != s["status"]:
+            speicher.status_setzen(s["id"], status, f"{mailart(vars(m))} über {b['quelle']}: {m.betreff[:80]}")
+            geaendert += 1
+    return neu, geaendert
+
+
 def abgleichen(speicher, gmail, melde=lambda t: None, heute=None) -> tuple:
     """Neue Mails holen, alle Stellen prüfen. Ergebnis: (Bewerbungsmails, neu erkannte Stellen)."""
     alt = speicher.merker("postfach")
     kennung, mails = gmail.neue(alt, speicher.mail_uids(), melde)
     speicher.mails_anlegen(mails, leeren=kennung != alt)
     speicher.merken("postfach", kennung)
+    arten = Counter(mailart(vars(m)) for m in mails if m.bewerbung)
+    melde(f"Postfach: {len(mails)} neue Mails geprüft, {sum(arten.values())} davon zu Bewerbungen"
+          + (f" ({', '.join(f'{n} {a}' for a, n in arten.most_common())})" if arten else ""))
+    eingetragen, geaendert = boersen_uebernehmen(speicher, mails)
+    if eingetragen or geaendert:
+        melde(f"Jobbörsen: {eingetragen} Bewerbungen aus Indeed, StepStone und LinkedIn eingetragen, {geaendert} mit neuem Stand")
     belege = [Beleg(z) for z in speicher.bewerbungsmails()]
     neu = 0
     for s in speicher.alle():
+        if s["quelle"] in BOERSEN.values():
+            continue
         hinweis, sicher = pruefen(s, belege, heute or datetime.now())
         if hinweis != s["bewerbung"]:
             neu += speicher.bewerbung_setzen(s, hinweis, sicher)
     if kennung == alt:  # nicht beim ersten Lesen, dann stünden dort alte Vorgänge
-        antworten_uebernehmen(speicher, mails)
+        anzahl = antworten_uebernehmen(speicher, mails)
+        if anzahl:
+            melde(f"Postfach: {anzahl} Stellen auf Einladung oder Absage gesetzt")
     melde(f"Postfach: {len(belege)} Bewerbungsmails, {neu} Stellen neu als beworben erkannt")
     return len(belege), neu

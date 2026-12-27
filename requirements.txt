@@ -5,3 +5,4 @@ pydantic>=2
 pypdf>=5
 reportlab>=4.2
 requests>=2.32
+spylls>=0.1.7

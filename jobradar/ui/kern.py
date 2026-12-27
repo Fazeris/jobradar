@@ -2,6 +2,7 @@
 import threading
 from collections import deque
 from copy import deepcopy
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -37,15 +38,29 @@ class Kern(QObject):
         self.ordner = datenordner()
         self.e = Einstellungen.laden(self.ordner)
         self.speicher = Speicher(self.ordner / "jobradar.db")
-        self.laeuft, self.protokoll = False, deque(maxlen=500)
+        self.laeuft, self.protokolldatei = False, self.ordner / "protokoll.txt"
+        self.protokoll = deque(self._altes_protokoll(), maxlen=2000)
         self.warteschlange, self.baut = deque(), 0
         self.benotet = self.nochmal = False
         self._ruf.connect(lambda f: f())
         self._sichern = QTimer(self, singleShot=True, interval=700)
         self._sichern.timeout.connect(self.sichern)
 
+    def _altes_protokoll(self) -> list:
+        try:
+            zeilen = self.protokolldatei.read_text(encoding="utf-8").splitlines()[-1500:]
+            self.protokolldatei.write_text("".join(f"{z}\n" for z in zeilen), encoding="utf-8")
+            return zeilen
+        except OSError:
+            return []
+
     def melden(self, inhalt: str):
         self.protokoll.append(f"{datetime.now():%d.%m. %H:%M:%S}  {inhalt}")
+        try:
+            with open(self.protokolldatei, "a", encoding="utf-8") as f:
+                f.write(self.protokoll[-1] + "\n")
+        except OSError:
+            pass
         self.meldung.emit(inhalt)
 
     def im_hintergrund(self, arbeit, fertig, fehler=None):
@@ -108,7 +123,7 @@ class Kern(QObject):
         def fertig(erg):
             self._belegen(False)
             for f in erg.fehler:
-                self.melden(f)
+                self.melden(f"Achtung: {f}")
             self.melden(f"Fertig: {erg.neu} neue Stellen, {len(erg.melden)} ab Mindestnote")
             self.geaendert.emit()
             self.gesucht.emit(erg)
@@ -142,6 +157,7 @@ class Kern(QObject):
     def status(self, ids, status: str, grund: str = ""):
         for i in ids:
             self.speicher.status_setzen(i, status, grund)
+            self.melden(f"Status {status}: {self.speicher.eine(i)['titel'][:70]}")
         self.geaendert.emit()
 
     def stelle_anlegen(self, titel, firma, ort, url, beschreibung) -> int:
@@ -171,24 +187,28 @@ class Kern(QObject):
             return "Zuerst unter Einstellungen, Unterlagen Name und Anschrift eintragen"
         return ""
 
-    def bauen(self, ids):
+    def bauen(self, ids, aenderung=None):
+        """aenderung: Einstellungen, die nur für diese Mappe gelten"""
         for i in ids:
-            if i != self.baut and i not in self.warteschlange:
-                self.warteschlange.append(i)
+            if i != self.baut and i not in (w for w, _ in self.warteschlange):
+                self.warteschlange.append((i, aenderung or {}))
                 self.baustand.emit(i, "Wartet")
         self._naechste()
 
     def _naechste(self):
         if self.baut or not self.warteschlange:
             return
-        id_ = self.baut = self.warteschlange.popleft()
-        s, e = dict(self.speicher.eine(id_)), deepcopy(self.e)
+        id_, aenderung = self.warteschlange.popleft()
+        self.baut = id_
+        s, e = dict(self.speicher.eine(id_)), replace(deepcopy(self.e), **aenderung)
+        beginn = datetime.now()
+        self.melden(f"Mappe: {s['titel'][:70]}, {s['firma'][:40]}, {'mit Gemini' if e.ki_mappe and schluessel_lesen('gemini') else 'mit Textbausteinen'}")
         schluessel = schluessel_lesen("gemini") if e.ki_mappe else ""
         unterlagen = mappe.Unterlagen(Path(e.lebenslauf) if e.lebenslauf else None, [Path(z) for z in e.zeugnisse],
                                       Path(e.unterschrift) if e.unterschrift else None)
 
         def melde(t):
-            self._ruf.emit(lambda: self.baustand.emit(id_, t))
+            self._ruf.emit(lambda: (self.baustand.emit(id_, t), self.melden(f"    {t}")))
 
         def ende():
             self.baut = 0
@@ -201,7 +221,11 @@ class Kern(QObject):
             self.speicher.eintragen(id_, "Bewerbungsmappe gebaut")
             if self.speicher.eine(id_)["status"] == "neu":
                 self.speicher.status_setzen(id_, "interessant")
-            self.melden(f"Mappe fertig: {s['titel']}")
+            f = erg["fassungen"][erg["beste"]]
+            self.melden(f"Mappe fertig nach {(datetime.now() - beginn).total_seconds():.0f} s: beste Fassung {erg['beste'] + 1} mit Note "
+                        f"{f['note']}, {f['abgedeckt']} von {erg['keywords']} Schlagwörtern belegt und genannt, {f['seiten']} Seiten")
+            for h in erg["hinweise"]:
+                self.melden(f"    {h}")
             ende()
             self.gebaut.emit(id_, erg)
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from . import mappe
 from .bewertung import AUSBILDUNG, BEHOERDE
 from .modell import kurztitel, normal
+from .postfach import ALLERWELT, firmenkern
 
 ZEIT = re.compile(r"^((?:seit )?(?:\d{2}/)?(?:19|20)\d{2}(?:\s*[–-]\s*(?:(?:\d{2}/)?(?:19|20)\d{2}|heute))?)\s+(\S.*)$")
 STRICH = re.compile(r"^[–•▪-]\s+")
@@ -146,20 +147,142 @@ def _stationen(zeilen: list) -> list:
     return ergebnis
 
 
+def _bereich(zeile: str):
+    return re.match(r"([^:,]{2,40}):\s+(\S.*)$", zeile) or BEREICH.match(zeile)
+
+
 def _kenntnisse(zeilen: list) -> list:
     bloecke = []
     for z in zeilen:
-        weiter = bloecke and (re.search(r"([,;-]|\bund)$", bloecke[-1]) or re.match(r"[a-zäöü(]", z))
+        weiter = bloecke and (re.search(r"([,;-]|\bund)$", bloecke[-1]) or re.match(r"[a-zäöü(]", z)
+                              or not _bereich(z))  # „Success, Telefonie“: Rest einer umbrochenen Aufzählung
         if weiter:
             bloecke[-1] += " " + z
         else:
             bloecke.append(z)
     ergebnis = []
     for b in bloecke:
-        t = BEREICH.match(b.replace(":", "", 1))
+        t = _bereich(b)
         if t:
             ergebnis.append(mappe.Kenntnis(bereich=t.group(1), begriffe=begriffe(t.group(2))))
     return ergebnis
+
+
+def als_text(cv, profil: str) -> str:
+    """Lebenslauf zum Bearbeiten, lässt sich mit lebenslauf_lesen wieder einlesen."""
+    teile = [f"PROFIL\n{profil}"] if profil else []
+    for a in cv.abschnitte:
+        teile.append("\n\n".join([a.titel.upper(), *("\n".join([f"{s.zeitraum} {s.titel}", s.firma, *(f"– {p}" for p in s.punkte)])
+                                                      for s in a.stationen)]))
+    if cv.kenntnisse:
+        teile.append("\n".join(["KENNTNISSE", *(f"{k.bereich}: {', '.join(k.begriffe)}" for k in cv.kenntnisse)]))
+    return "\n\n\n".join(teile)
+
+
+# Stationen auswählen -------------------------------------------------------
+ARTEN = (("Schule", r"schul(?!ung)|abitur|reife|gymnasium"), ("Prüfung", r"pruefung|zertifikat"),
+         ("Ausbildung", r"ausbildung|anwaerter|umschulung|studium|bachelor|master|lehre\b"),
+         ("Selbstständig", r"selbst(?:st)?aendig|freiberuf|gruender|nebengewerbe"), ("Praktikum", r"praktik"))
+
+
+def kennung(st) -> str:
+    return normal(f"{st.zeitraum} {st.firma or st.titel}")
+
+
+def stationsart(abschnitt: str, st) -> str:
+    text = normal(f"{st.titel} {st.firma}")
+    for art, muster in ARTEN:
+        if re.search(muster, text) or (art == "Selbstständig" and re.search(muster, normal(abschnitt))):
+            return art
+    return "Arbeit"
+
+
+def stationswahl(s, e) -> list:
+    """Alle Stationen mit Vorschlag, ob sie in den Lebenslauf für diese Stelle gehören. s darf None sein."""
+    cv, _ = lebenslauf_lesen(e.profiltext, e.name)
+    muster = [dort for hier, dort, *_ in THEMEN
+              if s and re.search(rf"\b(?:{hier})\b", normal(f"{s['titel']} {s['beschreibung']}"))]
+    ergebnis = []
+    for a in cv.abschnitte:
+        for st in a.stationen:
+            art = stationsart(a.titel, st)
+            passt = bool(s) and (_gleiches_feld(s["titel"], st.titel) or any(
+                re.search(rf"\b(?:{m})\b", normal(" ".join([st.titel, *st.punkte]))) for m in muster))
+            dabei, grund = True, "passt zur Anzeige" if passt else ""
+            if UNGEEIGNET.search(st.titel) and not passt:
+                dabei, grund = False, "ohne Bezug zur Stelle"
+            elif s and art == "Arbeit" and not passt and not st.zeitraum.startswith("seit") and _monate(st.zeitraum) <= 3:
+                dabei, grund = False, "kurz und ohne Bezug zur Stelle"
+            regel = e.stationen.get(kennung(st), "")
+            if regel:
+                dabei, grund = regel == "immer", "von dir festgelegt"
+            ergebnis.append({"kennung": kennung(st), "abschnitt": a.titel, "art": art, "zeitraum": st.zeitraum,
+                             "titel": st.titel, "firma": st.firma, "dabei": dabei, "grund": grund})
+    return ergebnis
+
+
+def _firmenwort(firma: str) -> str:
+    return next((w for w in firmenkern(firma).split() if len(w) > 3 and w not in ALLERWELT), "")
+
+
+def firmenworte_weg(wahl: list) -> set:
+    """Erkennungswörter der weggelassenen Firmen, außer sie gehören auch zu einer Station, die bleibt."""
+    bleibt = {w for z in wahl if z["dabei"] for w in normal(z["firma"]).split()}
+    return {_firmenwort(z["firma"]) for z in wahl if not z["dabei"]} - bleibt - {""}
+
+
+def ohne_stationen(text: str, wahl: list) -> str:
+    """Weggelassene Stationen ganz aus dem Text nehmen, auch aus Profil und Zeugniszitaten."""
+    weg, worte = [z for z in wahl if not z["dabei"]], firmenworte_weg(wahl)
+    if not weg:
+        return text
+    koepfe = {normal(f"{z['zeitraum']} {z['titel']}") for z in weg}
+    zeilen, aus = [], False
+    for zeile in text.splitlines():
+        sauber = " ".join(zeile.split())
+        if ZEIT.match(sauber):
+            aus = normal(sauber) in koepfe
+        elif len(sauber) > 4 and sauber == sauber.upper() and re.fullmatch(r"[A-ZÄÖÜ][A-ZÄÖÜß &/,-]+", sauber):
+            aus = False
+        if not aus:
+            zeilen.append(zeile)
+    text = "\n".join(zeilen)
+
+    def nennt(t):
+        return any(w in normal(t).split() for w in worte)
+    text = ZITAT.sub(lambda t: "" if nennt(t.group(2)) else t.group(0), text)
+    _, profil = lebenslauf_lesen(text, "")
+    if nennt(profil):
+        neu = " ".join(z for z in re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ])", profil) if not nennt(z))
+        text = re.sub(r"(?ms)^(PROFIL|KURZPROFIL|ÜBER MICH|ZUSAMMENFASSUNG)\s*\n.*?(?=^[A-ZÄÖÜ][A-ZÄÖÜß &/,-]{4,}$|\Z)",
+                      lambda t: f"{t.group(1)}\n{neu}\n", text, count=1)
+    return text
+
+
+def _spanne(zeitraum: str, heute) -> tuple:
+    daten = [int(j) * 12 + int(m or 0) for m, j in re.findall(r"(?:(\d{2})/)?(\d{4})", zeitraum)]
+    ende = heute.year * 12 + heute.month if re.search(r"seit|heute", zeitraum) else daten[-1] if daten else 0
+    return (daten[0], ende) if daten else (0, 0)
+
+
+def luecken(wahl: list, heute) -> list:
+    """Zeiten ab drei Monaten, die erst durch das Weglassen offen sind."""
+    def belegt(zeilen):
+        return {m for z in zeilen for a, b in [_spanne(z["zeitraum"], heute)] if a for m in range(a, b + 1)}
+    drin = belegt(z for z in wahl if z["dabei"])
+    offen = sorted(belegt(wahl) - drin)
+    if not drin:
+        return []
+    bloecke = []
+    for m in (m for m in offen if m > min(drin)):
+        if bloecke and m == bloecke[-1][1] + 1:
+            bloecke[-1][1] = m
+        else:
+            bloecke.append([m, m])
+
+    def name(m):
+        return f"{(m - 1) % 12 + 1:02}/{(m - 1) // 12}"
+    return [f"{name(a)} bis {name(b)}" for a, b in bloecke if b - a >= 2]
 
 
 # Abgleich ------------------------------------------------------------------
@@ -200,7 +323,7 @@ def anforderungen(s, e, belege: list, wert: dict) -> list:
     for i, (hier, dort, *_) in enumerate([*THEMEN, *eigene]):
         treffer = re.findall(rf"\b(?:{hier})\b", einfach)
         begriff = _woertlich(anzeige, hier) if treffer else ""
-        if not begriff or normal(begriff) in gesehen:
+        if not begriff or normal(begriff) in gesehen or normal(begriff) in {normal(w) for w in e.nicht_erwaehnen}:
             continue
         gesehen.add(normal(begriff))
         beleg = _beleg(dort, belege, wert)
@@ -326,6 +449,9 @@ def entwerfen(s, e, zeugnisse: list) -> mappe.Entwurf:
     gute = sorted((st for st in stationen if wert[id(st)] and not UNGEEIGNET.search(st.titel)
                    and (typ == "öffentlicher Dienst" or "anwärter" not in st.titel.lower())),
                   key=lambda st: -rang[id(st)])
+    gute.sort(key=lambda st: kennung(st) != e.schwerpunkt)
+    if e.schwerpunkt and (not gute or kennung(gute[0]) != e.schwerpunkt):
+        gute = [st for st in stationen if kennung(st) == e.schwerpunkt] + gute
     zitate.sort(key=lambda z: -sum(bool(re.search(rf"\b(?:{m})\b", normal(z.text))) for m in muster))
 
     # Lebenslauf: nur umsortieren und kürzen, nie umformulieren
@@ -339,16 +465,29 @@ def entwerfen(s, e, zeugnisse: list) -> mappe.Entwurf:
 
     cv.kenntnisse.sort(key=lambda k: k.bereich in ("Arbeitsweise", "Führerschein"))
 
-    schwerpunkte = []
-    for wort, _ in _themen(punkte):
-        if len(", ".join([*schwerpunkte, wort])) <= 55 and len(schwerpunkte) < 3:
-            schwerpunkte.append(wort[0].upper() + wort[1:])
+    # Belegte Schlagwörter der Anzeige wörtlich nach vorn, so findet sie auch eine Software
+    woertlich = [a.begriff for a in punkte if a.beleg and a.begriff[0].isupper() and not _weich(a.begriff)
+                 and not re.search(r"dich|dein|ihre\b|ausbildung", normal(a.begriff))][:9]
+    im_text = normal(f"{profil} {mappe._texte(mappe.Entwurf.model_construct(kurzprofil='', anforderungen=[], lebenslauf=cv), ('lebenslauf',))}")
+    if len(woertlich) > 2 or any(mappe.fehlt(b, im_text) for b in woertlich):
+        drin = {normal(b) for b in woertlich}
+        for k in cv.kenntnisse:
+            k.begriffe = [b for b in k.begriffe if normal(b) not in drin]
+        cv.kenntnisse = [mappe.Kenntnis(bereich="Schwerpunkte", begriffe=woertlich), *(k for k in cv.kenntnisse if k.begriffe)]
+    weich = [w for w in (mappe._zeigewort(a.begriff) for a in punkte if a.beleg and _weich(a.begriff))
+             if mappe.fehlt(w, im_text)]
+    if weich:
+        gruppe = next((k for k in cv.kenntnisse if k.bereich == "Arbeitsweise"), None)
+        if not gruppe:
+            gruppe = mappe.Kenntnis(bereich="Arbeitsweise", begriffe=[])
+            cv.kenntnisse.append(gruppe)
+        gruppe.begriffe += weich[:5]
     saetze = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ])", profil)
     while len(saetze) > 2 and len(" ".join(saetze).split()) > 95:
         saetze.remove(min(saetze[1:], key=treffer))
 
     return mappe.Entwurf(
-        anforderungen=punkte, unterzeile=", ".join(schwerpunkte), kurzprofil=" ".join(saetze), lebenslauf=cv,
+        anforderungen=punkte, kurzprofil=" ".join(saetze), lebenslauf=cv,
         zitate=zitate[:3], stellentyp=typ, empfaenger=_empfaenger(s), fehlende_unterlagen=[],
         zeugnisse=zeugnisfolge(zeugnisse, typ, gute), bewerbungsweg=_weg(s["beschreibung"]),
         fassungen=_fassungen(s, e, typ, punkte, gute, zitate, muster,
@@ -365,9 +504,37 @@ def _weg(text: str) -> str:
     return f"per Mail an {mail.group(0)}" if mail else ""
 
 
-def _fassungen(s, e, typ, punkte, gute, zitate, muster, fachlich: set) -> list:
+def per_du(s, e) -> bool:
+    """Feste Einstellung, sonst so, wie die Anzeige anspricht."""
+    if e.anrede != "auto":
+        return e.anrede == "du"
     text = s["beschreibung"]
-    du = len(re.findall(r"\b([Dd]u|[Dd]ich|[Dd]ir|[Dd]eine?[nrms]?)\b", text)) > len(re.findall(r"\b(Sie|Ihnen|Ihre?[nrms]?)\b", text))
+    return (len(re.findall(r"\b([Dd]u|[Dd]ich|[Dd]ir|[Dd]eine?[nrms]?|[Ee]uch)\b", text))
+            > len(re.findall(r"\b(Sie|Ihnen|Ihre?[nrms]?)\b", text)))
+
+
+BAUSTEINE = {
+    "sie": ("Über eine Einladung zum Gespräch freue ich mich.", "Gern komme ich für einen Probetag vorbei.",
+            "Telefonisch erreichen Sie mich am besten nachmittags.", "In fehlende Themen arbeite ich mich zügig ein."),
+    "du": ("Über ein Gespräch mit euch freue ich mich.", "Gern komme ich für einen Probetag vorbei.",
+           "Telefonisch erreicht ihr mich am besten nachmittags.", "In fehlende Themen arbeite ich mich zügig ein.")}
+
+
+def angaben_saetze(s, e) -> str:
+    """Eintritt, Umfang und Gehalt aus den Einstellungen."""
+    eintritt, umfang, teile = e.eintritt.strip(" ."), e.umfang.strip(" ."), []
+    if eintritt or umfang:
+        teile.append("Ich kann " + (f"{eintritt} anfangen" if eintritt else "") + (", " if eintritt and umfang else "")
+                     + (f"in {umfang}" if eintritt and umfang else f"in {umfang} arbeiten" if umfang else "") + ".")
+    gefragt = re.search(r"gehaltsvorstellung|gehaltswunsch|gehaltsangabe|gehaltserwartung|salary expectation", s["beschreibung"], re.I)
+    if e.gehaltswunsch.strip() and (e.gehalt_nennen == "immer" or e.gehalt_nennen == "gefragt" and gefragt):
+        wert = e.gehaltswunsch.strip(" .")
+        teile.append(f"Meine Gehaltsvorstellung: {wert}{'' if 'brutto' in wert.lower() else ' brutto im Monat'}.")
+    return " ".join(teile)
+
+
+def _fassungen(s, e, typ, punkte, gute, zitate, muster, fachlich: set) -> list:
+    text, du = s["beschreibung"], per_du(s, e)
     anrede, name = ansprechpartner(text)
     if name:
         nach = name.split()[-1]
@@ -389,8 +556,8 @@ def _fassungen(s, e, typ, punkte, gute, zitate, muster, fachlich: set) -> list:
     ohne = ""
     if typ != "Ausbildung" and gute and any(re.search(r"ausbildung", normal(b)) for b in offen):
         ohne = "Statt einer abgeschlossenen Berufsausbildung bringe ich praktische Erfahrung mit."
-    zitat = f"Aus meinem Zeugnis ({zitate[0].quelle}): „{zitate[0].text}“" if zitate else ""
-    frei = _verfuegbar(e.angaben)
+    zitat = f"Aus meinem Zeugnis ({zitate[0].quelle}): „{zitate[0].text}“" if zitate and e.zeugniszitat else ""
+    frei = " ".join(t for t in (angaben_saetze(s, e), "" if e.eintritt or e.umfang else _verfuegbar(e.angaben)) if t)
     ende = " ".join(t for t in (frei, "Über ein Gespräch freue ich mich.") if t)
     kenntnisse = list(dict.fromkeys(a.beleg for a in punkte if a.beleg in fachlich and not _wort(a.begriff)))
     mehr = f"An Kenntnissen bringe ich mit: {', '.join(kenntnisse[:6])}." if kenntnisse else ""
@@ -417,6 +584,12 @@ def _themen(punkte: list) -> list:
     """(Wort, Beleg) für Anforderungen, die eine Station im Lebenslauf belegt, wichtigste zuerst."""
     return list({_wort(a.begriff): a.beleg for a in reversed(punkte) if _wort(a.begriff)
                  and a.beleg.endswith(")") and not a.beleg.startswith("„")}.items())[::-1]
+
+
+def _weich(begriff: str) -> bool:
+    """Eigenschaft statt Kenntnis, gehört nicht in die Kenntnisliste."""
+    hier = next((t[0] for t in THEMEN if re.fullmatch(t[0], normal(begriff))), "")
+    return any(hier.startswith(w) or f"({w}" in hier for w in WEICH)
 
 
 def _wort(begriff: str) -> str:

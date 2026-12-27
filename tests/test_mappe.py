@@ -4,7 +4,7 @@ from datetime import date, datetime
 import pytest
 from pypdf import PdfReader
 
-from jobradar import ansicht, baukasten, blatt, mappe
+from jobradar import ansicht, baukasten, blatt, mappe, rechtschreibung
 from jobradar.bewertung import ausgeschlossen, monatsgehalt, stichwortnote
 from jobradar.einstellungen import Einstellungen
 from jobradar.modell import Stelle
@@ -50,7 +50,7 @@ class FalscheKi:
                 anforderungen=[mappe.Anforderung(begriff="Bewerbung", beleg="Praxis"),
                                mappe.Anforderung(begriff="Hauptstraße", beleg=""),
                                mappe.Anforderung(begriff="Erfunden", beleg="x")],
-                unterzeile="Service", kurzprofil="Kurz.", zitate=[mappe.Zitat(text="Nie gesagt", quelle="X")],
+                kurzprofil="Kurz.", zitate=[mappe.Zitat(text="Nie gesagt", quelle="X")],
                 lebenslauf=mappe.Lebenslauf(kenntnisse=[], abschnitte=[mappe.Abschnitt(titel="Beruf", stationen=[
                     mappe.Station(zeitraum=self.zeit, titel="Kundenberater", firma="Alpha GmbH", punkte=[]),
                     mappe.Station(zeitraum="03/2023 – 04/2023", titel="Ausbildung (nicht fortgeführt)", firma="Beta KG",
@@ -74,13 +74,16 @@ def unterlagen(tmp_path):
     pfade = []
     for name in ("lebenslauf", "1_Schulzeugnis", "2_Arbeitszeugnis"):
         pfade.append(tmp_path / f"{name}.pdf")
-        pfade[-1].write_bytes(blatt.deckblatt(ab, name, "", "", []))
+        pfade[-1].write_bytes(blatt.deckblatt(ab, name, "", []))
     return mappe.Unterlagen(pfade[0], pfade[1:])
 
 
 def test_mappe_drei_fassungen_beste_vorn(e, unterlagen, tmp_path):
+    e.teile = ["deckblatt", "anschreiben", "profil", "lebenslauf", "zeugnisse"]
+    e.stationen = {z["kennung"]: "immer" for z in baukasten.stationswahl(None, e)}
     ki = FalscheKi()
     erg = mappe.bauen(STELLE, e, ki, unterlagen, tmp_path / "aus", heute=HEUTE)
+    assert erg["seiten"] == {"deckblatt": 0, "anschreiben": 1, "profil": 2, "lebenslauf": 3, "zeugnisse": 4}
     assert erg["beste"] == 1 and [f["note"] for f in erg["fassungen"]] == [70, 90, 80]
     assert erg["weggelassen"] == ["Schulzeugnis"]
     dateien = sorted(tmp_path.glob("aus/*/*.pdf"))
@@ -118,10 +121,11 @@ def test_fehlende_angaben_kosten_keine_anfrage(e, tmp_path):
     assert ki.fragen == []
 
 
-def test_falsche_jahreszahl_faellt_auf_eigene_pdf_zurueck(e, unterlagen, tmp_path):
+def test_falsche_jahreszahl_faellt_auf_eigenen_text_zurueck(e, unterlagen, tmp_path):
     ki = FalscheKi(zeit="01/2020 – 02/2025")
     erg = mappe.bauen(STELLE, e, ki, unterlagen, tmp_path / "a")
-    assert len(ki.fragen) == 4 and "eigene PDF" in erg["hinweise"][0]
+    assert len(ki.fragen) == 4 and "aus deinem eigenen Text" in erg["hinweise"][0]
+    assert "01/2024 – 02/2025 Kundenberater" in mappe.lebenslauf_text(erg)
 
 
 ANZEIGE = {"titel": "Mitarbeiter Kundenservice (m/w/d)", "firma": "Gamma AG", "ort": "Coburg", "quelle": "A",
@@ -139,8 +143,9 @@ def test_mappe_ohne_schluessel(e, unterlagen, tmp_path):
     assert erg["ohne_beleg"] == ["SAP", "abgeschlossene Berufsausbildung"]
     assert all(f["nicht_genannt"] == [] and f["maengel"] == [] for f in erg["fassungen"])
     seiten = [s.extract_text() for s in PdfReader(sorted(tmp_path.glob("a/*/*.pdf"))[0]).pages]
-    lebenslauf = " ".join(seiten[3].split())
-    assert "nicht fortgeführt" in lebenslauf and "Kundenanliegen und Reklamationen" in lebenslauf
+    lebenslauf = " ".join(seiten[2].split())
+    assert "nicht fortgeführt" not in lebenslauf and any("weggelassen" in h for h in erg["hinweise"])
+    assert "Schwerpunkte" in lebenslauf and "Kundenanliegen und Reklamationen" in lebenslauf
     assert erg["weggelassen"] == []
 
 
@@ -228,3 +233,77 @@ def test_kontakt():
 def test_alte_einstellungen_bleiben_ladbar(tmp_path):
     (tmp_path / "einstellungen.json").write_text(json.dumps({"suchbegriffe": ["a"], "weg": 1}))
     assert Einstellungen.laden(tmp_path).angebote == ["arbeit", "ausbildung"]
+
+
+def test_station_nie_ist_ueberall_weg(e, unterlagen, tmp_path):
+    alpha = next(z for z in baukasten.stationswahl(None, e) if "Alpha" in z["firma"])
+    assert alpha["art"] == "Arbeit" and alpha["dabei"]
+    beta = next(z for z in baukasten.stationswahl(ANZEIGE, e) if "Beta" in z["firma"])
+    assert beta["art"] == "Ausbildung" and not beta["dabei"]
+    e.stationen = {alpha["kennung"]: "nie", beta["kennung"]: "immer"}
+    e.profiltext = e.profiltext.replace("Ich spreche Deutsch.", "Ich spreche Deutsch. Bei Alpha war ich gern.")
+    unterlagen.zeugnisse.append(tmp_path / "3_Zeugnis_Alpha.pdf")
+    erg = mappe.bauen(ANZEIGE, e, None, unterlagen, tmp_path / "a", heute=HEUTE)
+    alles = "".join(f["text"] for f in erg["fassungen"]) + mappe.lebenslauf_text(erg)
+    assert "Alpha" not in alles and "vollsten Zufriedenheit" not in alles and "Beta KG" in alles
+    assert not any("Alpha" in z for z in erg["aussehen"]["zeugnisse"]) and "Alpha" in e.profiltext
+
+
+def test_luecke_wird_genannt(e):
+    wahl = baukasten.stationswahl(None, e)
+    for z in wahl:
+        z["dabei"] = "Alpha" not in z["firma"]
+    assert baukasten.luecken(wahl, HEUTE) == ["01/2024 bis 02/2025"]
+
+
+@pytest.mark.parametrize("anrede,wort", [("sie", "Sehr geehrte"), ("du", "Hallo"), ("auto", "Hallo")])
+def test_anrede_waehlbar(e, anrede, wort):
+    s = {**ANZEIGE, "beschreibung": "Du liebst Kundenservice? Dein Team wartet auf dich."}
+    e.anrede = anrede
+    assert baukasten.entwerfen(s, e, []).fassungen[0].anrede.startswith(wort)
+
+
+def test_eintritt_und_gehalt(e):
+    e.eintritt, e.umfang, e.gehaltswunsch = "ab sofort", "Vollzeit", "2.800 Euro"
+    assert baukasten.angaben_saetze(ANZEIGE, e) == "Ich kann ab sofort anfangen, in Vollzeit."
+    frage = {"beschreibung": "Nennen Sie Ihre Gehaltsvorstellung."}
+    assert "2.800 Euro brutto im Monat." in baukasten.angaben_saetze(frage, e)
+    e.gehalt_nennen = "nie"
+    assert "2.800" not in baukasten.angaben_saetze(frage, e)
+
+
+def test_lebenslauf_und_aussehen_aendern(e, unterlagen, tmp_path):
+    erg = mappe.bauen(ANZEIGE, e, None, unterlagen, tmp_path / "a", heute=HEUTE)
+    ordner = erg["ordner"]
+    text = mappe.lebenslauf_text(erg)
+    erg, abweichung = mappe.lebenslauf_aendern(ordner, text.replace("Top-5-Verkäufer", "Beste Verkäuferin"), e)
+    assert abweichung == [] and "Beste Verkäuferin" in mappe.lebenslauf_text(erg)
+    _, abweichung = mappe.lebenslauf_aendern(ordner, text.replace("01/2024", "01/2020"), e)
+    assert abweichung
+    with pytest.raises(mappe.MappeFehler, match="Keine Station"):
+        mappe.lebenslauf_aendern(ordner, "nur so", e)
+    for design in blatt.DESIGNS:
+        erg = mappe.aussehen_aendern(ordner, {"design": design, "teile": ["lebenslauf", "anschreiben"]}, e)
+        seiten = [s.extract_text() for s in PdfReader(f"{ordner}/{erg['fassungen'][0]['datei']}").pages]
+        assert len(seiten) == 2 and "Kenntnisse" in seiten[0] and "Mit freundlichen" in seiten[1]
+    with pytest.raises(mappe.MappeFehler, match="Mindestens ein Teil"):
+        mappe.aussehen_aendern(ordner, {"teile": []}, e)
+
+
+def test_lebenslauf_text_hin_und_zurueck(e):
+    cv, profil = baukasten.lebenslauf_lesen(e.profiltext, e.name)
+    assert baukasten.lebenslauf_lesen(baukasten.als_text(cv, profil), "") == (cv, profil)
+
+
+def test_rechtschreibung():
+    funde = rechtschreibung.pruefen("Ich freuhe mich auf die die Stelle bei Zuglimonk. Ihre Kundenbetreuung passt.", "Zuglimonk AG")
+    assert [(f.wort, f.meldung) for f in funde] == [("freuhe", "unbekanntes Wort")]
+    funde = rechtschreibung.pruefen("Das Team Team hilft Ihnen und dir gern.")
+    assert [f.meldung for f in funde] == ["doppeltes Wort", "Du und Sie gemischt"]
+    assert "Gestaltung" in rechtschreibung.vorschlaege("Gestaltng")
+
+
+def test_umbrochene_kenntnisse_bleiben_vollstaendig():
+    cv, _ = baukasten.lebenslauf_lesen("KENNTNISSE\nService Customer Support, Customer\nSuccess, Telefonie\nSprachen: Deutsch", "")
+    assert [(k.bereich, k.begriffe) for k in cv.kenntnisse] == [
+        ("Service", ["Customer Support", "Customer Success", "Telefonie"]), ("Sprachen", ["Deutsch"])]

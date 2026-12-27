@@ -125,7 +125,8 @@ class Speicher:
             return db.execute(f"SELECT *, {NOTE} AS note FROM stellen WHERE id=?",
                               (id_,)).fetchone()
 
-    def status_setzen(self, id_: int, status: str, grund: str = "") -> None:
+    def status_setzen(self, id_: int, status: str, grund: str = "", tag: str = "") -> None:
+        """tag: Tag der Bewerbung, sonst heute"""
         if status not in STATUS:
             raise ValueError(status)
         with self._db() as db:
@@ -135,8 +136,12 @@ class Speicher:
             db.execute("UPDATE stellen SET status=? WHERE id=?", (status, id_))
             if status == "beworben":
                 db.execute("UPDATE stellen SET beworben_am=? WHERE id=? AND beworben_am=''",
-                           (datetime.now().date().isoformat(), id_))
+                           (tag or datetime.now().date().isoformat(), id_))
             self._notieren(db, id_, grund or f"Status: {status}")
+
+    def firma_setzen(self, id_: int, firma: str) -> None:
+        with self._db() as db:
+            db.execute("UPDATE stellen SET firma=? WHERE id=?", (firma, id_))
 
     @staticmethod
     def _notieren(db, id_: int, text: str) -> None:
@@ -165,6 +170,7 @@ class Speicher:
         """Beworben bis zu diesem Tag, ohne Antwort und noch nicht nachgefragt."""
         with self._db() as db:
             return db.execute(f"""SELECT *, {NOTE} AS note FROM stellen WHERE status='beworben' AND nachgefasst=''
+                AND quelle NOT IN ('Indeed','StepStone','LinkedIn')
                 AND beworben_am<>'' AND beworben_am<=? ORDER BY beworben_am DESC""", (bis,)).fetchall()
 
     # Postfach -------------------------------------------------------------

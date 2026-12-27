@@ -5,18 +5,18 @@ from datetime import date, datetime
 from PySide6.QtCore import QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FlowLayout, FluentIcon, InfoBar, InfoBarIcon, InfoBarPosition, LineEdit,
+from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, FlowLayout, FluentIcon, InfoBar, InfoBarIcon, InfoBarPosition, LineEdit,
                             SimpleCardWidget, SubtitleLabel, TransparentToolButton, isDarkTheme)
 
 from .start import logo  # noqa: F401
 
 AKZENT = "#D9480F"
 STATUS = {"neu": "Neu", "interessant": "Vorgemerkt", "beworben": "Beworben", "antwort": "Im Gespräch",
-          "absage": "Absage", "ausgeblendet": "Ausgeblendet"}
+          "absage": "Absage", "ausgeblendet": "Verworfen"}
 STATUSFARBE = {"neu": "#6B7280", "interessant": "#B7791F", "beworben": "#2563EB", "antwort": "#15803D",
                "absage": "#B91C1C", "ausgeblendet": "#6B7280"}
 STATUSBILD = {"neu": FluentIcon.TAG, "interessant": FluentIcon.HEART, "beworben": FluentIcon.SEND,
-              "antwort": FluentIcon.CHAT, "absage": FluentIcon.CLOSE, "ausgeblendet": FluentIcon.HIDE}
+              "antwort": FluentIcon.CHAT, "absage": FluentIcon.CLOSE, "ausgeblendet": FluentIcon.DELETE}
 
 
 def textfarbe() -> QColor:
@@ -90,9 +90,10 @@ def fuellen(anordnung, teile):
 def leeren(anordnung):
     while anordnung.count():
         teil = anordnung.takeAt(0)
-        if teil.widget():
-            teil.widget().hide()
-            teil.widget().deleteLater()
+        w = teil if isinstance(teil, QWidget) else teil.widget()  # FlowLayout gibt das Widget selbst zurück
+        if w:
+            w.hide()
+            w.deleteLater()
         elif teil.layout():
             leeren(teil.layout())
 
@@ -239,6 +240,97 @@ class Auswahl(ComboBox):
 
     def setText(self, inhalt):
         super().setText(inhalt.replace("&", "&&"))
+
+
+class Teileliste(QWidget):
+    """Liste zum An- und Abhaken, mit Pfeilen für die Reihenfolge."""
+    geaendert = Signal()
+
+    def __init__(self, eintraege=(), ordnen=True, eltern=None):
+        super().__init__(eltern)
+        self.ordnen, self.eintraege = ordnen, []
+        self.setLayout(spalte(abstand=2))
+        self.setzen(eintraege)
+
+    def setzen(self, eintraege):
+        """eintraege: (Kennung, Beschriftung, an) oder (Kennung, Beschriftung, an, Erklärung)"""
+        self.eintraege = [list(z) for z in eintraege]
+        leeren(self.layout())
+        for n, (k, name, an, *mehr) in enumerate(self.eintraege):
+            h = CheckBox(name.replace("&", "&&"))
+            h.setChecked(an)
+            h.stateChanged.connect(lambda _, n=n, h=h: self._haken(n, h.isChecked()))
+            reihe = [h]
+            if mehr and mehr[0]:
+                reihe.append(text(mehr[0], CaptionLabel, still=True))
+            reihe.append(None)
+            if self.ordnen:
+                for bild, um, hinweis in ((FluentIcon.UP, -1, "Nach oben"), (FluentIcon.DOWN, 1, "Nach unten")):
+                    b = TransparentToolButton(bild)
+                    b.setFixedSize(26, 26)
+                    b.setToolTip(hinweis)
+                    b.setEnabled(0 <= n + um < len(self.eintraege))
+                    b.clicked.connect(lambda *_, n=n, um=um: self._schieben(n, um))
+                    reihe.append(b)
+            w = QWidget()
+            w.setLayout(zeile(*reihe, abstand=4))
+            w.setFixedHeight(28)
+            self.layout().addWidget(w)
+
+    def _haken(self, n, an):
+        self.eintraege[n][2] = an
+        self.geaendert.emit()
+
+    def _schieben(self, n, um):
+        self.eintraege.insert(n + um, self.eintraege.pop(n))
+        self.setzen(self.eintraege)
+        self.geaendert.emit()
+
+    def an(self) -> list:
+        return [z[0] for z in self.eintraege if z[2]]
+
+
+def teile_eintraege(teile: list) -> list:
+    """Bestandteile der Mappe, gewählte zuerst und in ihrer Reihenfolge."""
+    from ..mappe import TEILE
+    return [(k, TEILE[k], k in teile) for k in [*(t for t in teile if t in TEILE), *(t for t in TEILE if t not in teile)]]
+
+
+def wahlfeld(werte, wert, breite=210):
+    """Auswahlfeld mit (Kennung, Beschriftung)"""
+    c = Auswahl()
+    c.setFixedWidth(breite)
+    for k, t in werte:
+        c.addItem(t, userData=k)
+    c.setCurrentIndex(max(0, next((i for i, (k, _) in enumerate(werte) if k == wert), 0)))
+    return c
+
+
+def vorschaubild(datei, breite: int):
+    """Erste Seite einer PDF oder ein Bild als kleine Vorschau, leer wenn nicht lesbar."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtPdf import QPdfDocument
+    if str(datei).lower().endswith(".pdf"):
+        d = QPdfDocument(None)
+        d.load(str(datei))
+        if not d.pageCount():
+            return QPixmap()
+        m = d.pagePointSize(0)
+        bild = d.render(0, QSize(breite * 2, int(breite * 2 * m.height() / max(1, m.width()))))
+        d.close()
+        weiss = QPixmap(bild.size())
+        weiss.fill(QColor("white"))
+        p = QPainter(weiss)
+        p.drawImage(0, 0, bild)
+        p.end()
+    else:
+        weiss = QPixmap(str(datei))
+        if weiss.isNull():
+            return weiss
+        weiss = weiss.scaledToWidth(breite * 2, Qt.SmoothTransformation)
+    weiss.setDevicePixelRatio(2)
+    return weiss
 
 
 class Leer(QWidget):
