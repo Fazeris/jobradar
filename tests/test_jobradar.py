@@ -275,3 +275,9 @@ def test_remotely_hybrid_wird_abgewertet(e):
     for s in (hybrid, voll):
         assert quellen.Remotely().passt(s, e, None)
     assert stichwortnote(hybrid, e)[0] == 25 and stichwortnote(voll, e)[0] == 60
+
+
+def test_gestaltungscode_faellt_aus_der_anzeige():
+    roh = ('@import url("https://x.test/a.css");\n#job .a {\nalign-content: center;\n}\n@media (max-width: 9px) {\n.b { color: red; }\n}\n'
+           "Sachbearbeitung\nIhr Profil: {m/w/d}, Erfahrung")
+    assert ohne_html(roh) == "Sachbearbeitung\nIhr Profil: {m/w/d}, Erfahrung"

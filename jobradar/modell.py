@@ -51,9 +51,18 @@ def normal(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9+#]+", " ", text).split())
 
 
+def ohne_css(text: str) -> str:
+    """Manche Anzeigen bringen Gestaltungscode als sichtbaren Text mit, „align-content“ wäre sonst ein Schlagwort."""
+    if "{" not in text:
+        return text
+    text = re.sub(r"(?m)(?:^|(?<=\}))[^{}\n]*\{\s*[a-z-]+\s*:[^{}]*\}", "", text)
+    text = re.sub(r"(?m)^\s*@(?:import [^\n]*|[a-z-]+[^{}\n]*\{\s*\})", "", text)
+    return re.sub(r"\s*\n\s*", "\n", text).strip()
+
+
 def ohne_html(text: str) -> str:
     text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text or "")
     text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|h\d)>", "\n", text)
     text = html.unescape(re.sub(r"<[^>]+>", " ", text))
     text = re.sub(r"[ \t\xa0]+", " ", text)
-    return re.sub(r"\s*\n\s*(\n\s*)*", "\n", text).strip()
+    return ohne_css(re.sub(r"\s*\n\s*(\n\s*)*", "\n", text).strip())

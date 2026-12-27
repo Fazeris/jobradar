@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from .modell import Stelle
+from .modell import Stelle, ohne_css
 
 STATUS = ("neu", "interessant", "beworben", "antwort", "absage", "ausgeblendet")
 NOTE = "COALESCE(ki_note, wort_note)"
@@ -39,6 +39,10 @@ class Speicher:
             db.execute("""UPDATE stellen SET beworben_am = substr(bewerbung,19,4)||'-'||substr(bewerbung,16,2)||'-'||
                 substr(bewerbung,13,2) WHERE beworben_am='' AND bewerbung LIKE 'Beworben am __.__.____'""")
             db.execute("CREATE TABLE IF NOT EXISTS merker (name TEXT PRIMARY KEY, wert TEXT)")
+            for z in db.execute("SELECT id, beschreibung FROM stellen WHERE beschreibung LIKE '%{%:%;%}%'").fetchall():
+                sauber = ohne_css(z["beschreibung"])
+                if sauber != z["beschreibung"]:
+                    db.execute("UPDATE stellen SET beschreibung=? WHERE id=?", (sauber, z["id"]))
 
     @contextmanager
     def _db(self):
