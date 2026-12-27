@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from . import mappe
 from .bewertung import AUSBILDUNG, BEHOERDE
-from .modell import normal
+from .modell import kurztitel, normal
 
 ZEIT = re.compile(r"^((?:seit )?(?:\d{2}/)?(?:19|20)\d{2}(?:\s*[–-]\s*(?:(?:\d{2}/)?(?:19|20)\d{2}|heute))?)\s+(\S.*)$")
 STRICH = re.compile(r"^[–•▪-]\s+")
@@ -375,9 +375,9 @@ def _fassungen(s, e, typ, punkte, gute, zitate, muster, fachlich: set) -> list:
         gruss = f"Hallo {name}," if du else f"Sehr geehrte{'' if anrede == 'Frau' else 'r'} {anrede} {titel}{nach},"
     else:
         gruss = "Hallo zusammen," if du else "Sehr geehrte Damen und Herren,"
-    stelle = " ".join(re.sub(r"\([^)]*\)", " ", s["titel"]).split()).strip(" -–")
+    stelle = kurztitel(s["titel"], s["firma"])
     nummer = re.search(r"(?i)\b(referenz(?:nummer|nr\.?)?|kennziffer|kennzahl|stellen-?id|job-?id)\s*:?\s*([\w/.-]*\d[\w/-]*)", text)
-    betreff = f"Bewerbung: {s['titel']}" + (f", {nummer.group(1)} {nummer.group(2)}" if nummer else "")
+    betreff = f"Bewerbung: {stelle}" + (f", {nummer.group(1)} {nummer.group(2)}" if nummer else "")
 
     themen = _themen(punkte)
     worte = [w for w, _ in themen]

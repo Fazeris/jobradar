@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QSizePolicy
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon, IndeterminateProgressBar, LineEdit, MessageBoxBase,
                             PlainTextEdit, PushButton, SubtitleLabel)
 
+from ..modell import kurztitel
 from .. import mappe, versand
 from ..einstellungen import schluessel_lesen
 from .stil import datei_oeffnen, tag, text, zeile
@@ -71,11 +72,12 @@ class Versand(MessageBoxBase):
     def _fuellen(self):
         e, s, n = self.kern.e, self.s, self.fassung.currentData()
         anrede = self.erg["fassungen"][n if n is not None and n >= 0 else self.erg["beste"]].get("anrede", "") if self.erg else ""
+        stelle = kurztitel(s["titel"], s["firma"])
         if self.nachfassen:
-            neu = versand.nachfasstext(s["titel"], s["beworben_am"], anrede, e)
-            titel = f"Nachfrage zu meiner Bewerbung: {s['titel']}"
+            neu = versand.nachfasstext(stelle, s["beworben_am"], anrede, e)
+            titel = f"Nachfrage zu meiner Bewerbung: {stelle}"
         else:
-            neu, titel = versand.bewerbungstext(s["titel"], anrede, e), versand.betreff(s["titel"], e.name)
+            neu, titel = versand.bewerbungstext(stelle, anrede, e), versand.betreff(stelle, e.name)
             if self.anhang() is None:
                 neu = neu.replace("Anschreiben, Lebenslauf und Zeugnisse sind in einer PDF zusammengefasst.\n\n", "")
         # Eigene Änderungen am Text nicht überschreiben
@@ -84,6 +86,7 @@ class Versand(MessageBoxBase):
             self.vorgabe = neu
         if not self.betreff.text():
             self.betreff.setText(titel)
+            self.betreff.setCursorPosition(0)
         warnung = []
         if not self.bereit:
             warnung.append("Für „Jetzt senden“ zuerst unter Einstellungen, Konten Gmail verbinden.")

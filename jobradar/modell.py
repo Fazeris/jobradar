@@ -32,6 +32,18 @@ class Stelle:
         return "|".join(" ".join(t.split()) for t in (titel, firma, ort))
 
 
+GESCHLECHT = re.compile(r"\(?\b[mwfdxi](?:\s*[/|,*]\s*[mwfdxi]){1,3}\b\)?\*?|\((?:all genders?|gn|divers)\)", re.I)
+
+
+def kurztitel(titel: str, firma: str = "") -> str:
+    """Stellentitel, wie man ihn in einem Brief schreibt: ohne „(m/w/d)“, ohne vorangestellte Firma, ohne Strich am Ende."""
+    kurz = titel.strip()
+    if firma and kurz.lower().startswith(firma.lower() + ":"):
+        kurz = kurz[len(firma) + 1:]
+    kurz = " ".join(GESCHLECHT.sub(" ", kurz).split())
+    return re.sub(r" ([,.])", r"\1", kurz).strip(" -–|,:") or titel
+
+
 def normal(text: str) -> str:
     text = (text or "").lower()
     for alt, neu in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):

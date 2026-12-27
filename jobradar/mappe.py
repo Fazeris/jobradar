@@ -13,7 +13,7 @@ from . import blatt
 from .bewertung import KiFehler, wunschtext
 from .blatt import Absender
 from .ki import ohne_kontakt
-from .modell import normal
+from .modell import kurztitel, normal
 
 PLATZHALTER = re.compile(r"\[[^\]]*\]|\bX{2,}\b|_{3,}|<[^>]+>|\{[^}]*\}")
 
@@ -353,7 +353,7 @@ def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, he
     for bezeichnung, teil in (("Anschreiben", b""), ("Profil", profil), ("Lebenslauf", cv), *zip(namen, zeugnisse)):
         inhalt.append((bezeichnung, seite))
         seite += seitenzahl(teil) if teil else 1
-    deckblatt = blatt.deckblatt(ab, s["titel"], s["firma"], entwurf.unterzeile, inhalt)
+    deckblatt = blatt.deckblatt(ab, kurztitel(s["titel"], s["firma"]), s["firma"], entwurf.unterzeile, inhalt)
 
     basis = f"{heute:%Y-%m-%d}_{dateiname(s['firma'])}_{dateiname(s['titel'])}"
     ordner, nr = ziel / basis, 2

@@ -253,7 +253,7 @@ class Leer(QWidget):
         for t in (self.titel, self.hinweis):
             t.setAlignment(Qt.AlignCenter)
         self.hinweis.setWordWrap(True)
-        self.hinweis.setMaximumWidth(460)
+        self.hinweis.setFixedWidth(420)
         v = spalte(None, abstand=10)
         v.addWidget(i, 0, Qt.AlignHCenter)
         v.addWidget(self.titel, 0, Qt.AlignHCenter)
@@ -262,6 +262,13 @@ class Leer(QWidget):
             v.addWidget(knopf, 0, Qt.AlignHCenter)
         v.addStretch(1)
         self.setLayout(v)
+
+    def showEvent(self, ereignis):
+        super().showEvent(ereignis)
+        self.passen()
+
+    def passen(self):
+        self.hinweis.setFixedHeight(self.hinweis.heightForWidth(420))
 
 
 def kopf(titel: str, hinweis: str = "", *rechts):
@@ -310,6 +317,6 @@ def vor(iso: str) -> str:
 
 
 def zeitpunkt(iso: str) -> str:
-    return datetime.fromisoformat(iso).strftime("%d.%m. %H:%M") if iso else "noch nie"
+    return datetime.fromisoformat(iso).strftime("%d.%m. %H:%M") if iso else ""
 
 

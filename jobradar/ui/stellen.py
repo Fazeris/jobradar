@@ -250,7 +250,8 @@ class Stellen(QWidget):
         self.liste.verticalScrollBar().setValue(stand)
         self.stapel.setCurrentIndex(0 if funde else 1)
         letzte = zeitpunkt(self.kern.speicher.merker("letzter_scan"))
-        self.zaehler.setText(f"{len(funde)} Stelle{'' if len(funde) == 1 else 'n'} · letzte Suche {letzte}")
+        letzte = f"letzte Suche {letzte}" if letzte else "noch keine Suche"
+        self.zaehler.setText(f"{len(funde)} Stelle{'' if len(funde) == 1 else 'n'} · {letzte}")
         self._zeigen()
 
     def _waehlen(self, nummern):
@@ -345,6 +346,7 @@ class Detail(QStackedWidget):
             self.nichts.titel.setText(f"{anzahl} Stellen ausgewählt" if anzahl > 1 else "Keine Stelle ausgewählt")
             self.nichts.hinweis.setText("Rechtsklick auf die Auswahl: Status setzen, Mappen bauen oder ausblenden."
                                         if anzahl > 1 else "Links eine Stelle anklicken.")
+            self.nichts.passen()
             self.setCurrentIndex(1)
             return
         self.setCurrentIndex(0)

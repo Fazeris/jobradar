@@ -8,6 +8,7 @@ import pytest
 
 from jobradar import unterlagen, versand
 from jobradar.einstellungen import Einstellungen
+from jobradar.modell import kurztitel
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def test_adresse_aus_anzeige():
 def test_nachricht_mit_anhang(e, tmp_path):
     pdf = tmp_path / "x.pdf"
     pdf.write_bytes(b"%PDF-1")
-    n = versand.nachricht(e, " jobs@firma.de ", versand.betreff("Berater (m/w/d)", e.name), "Text", pdf)
+    n = versand.nachricht(e, " jobs@firma.de ", versand.betreff(kurztitel("Berater (m/w/d)"), e.name), "Text", pdf)
     n = email.message_from_bytes(n.as_bytes(), policy=policy.default)
     assert n["To"] == "jobs@firma.de" and n["Subject"] == "Bewerbung als Berater – Erika Größe"
     assert n["Reply-To"] == "erika@beispiel.de" and "erika@gmail.com" in n["From"]
@@ -39,6 +40,14 @@ def test_keine_kopfzeilen_einschleusen(e):
     for an in ("a@b.de, c@d.de", "a@b.de\nBcc: x@y.de", "", "a@b"):
         with pytest.raises(versand.VersandFehler):
             versand.nachricht(e, an, "B", "T")
+
+
+def test_kurztitel():
+    for lang, kurz in {"Teamleitung Service m/w/d - Innendienst -": "Teamleitung Service - Innendienst", "Webdesigner:in/ Grafiker:in (m/w/d)":
+                       "Webdesigner:in/ Grafiker:in", "Müller GmbH: Account Manager (m/w/d)* für den Markt": "Account Manager für den Markt",
+                       "(Senior) SEO Manager (w/m/d)": "(Senior) SEO Manager", "Einkauf (m,w,d)": "Einkauf", "IT-Support F/M/X": "IT-Support",
+                       "Sales Manager Medien/Digital": "Sales Manager Medien/Digital", "(m/w/d)": "(m/w/d)"}.items():
+        assert kurztitel(lang, "Müller GmbH") == kurz
 
 
 def test_texte(e):

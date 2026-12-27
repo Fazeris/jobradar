@@ -95,7 +95,8 @@ class Uebersicht(Seite):
         zahlen = sp.zahlen()
         for k, kachel in self.kacheln.items():
             kachel.zahl.setText(str(zahlen.get(k, 0)))
-        self.stand.setText(f"Letzte Suche {zeitpunkt(sp.merker('letzter_scan'))}, automatisch alle {e.intervall_stunden} Stunden")
+        letzte = zeitpunkt(sp.merker("letzter_scan"))
+        self.stand.setText(f"{'Letzte Suche ' + letzte if letzte else 'Noch keine Suche'}, automatisch alle {e.intervall_stunden} Stunden")
         self._start(e)
         leeren(self.links)
         heute = date.today()

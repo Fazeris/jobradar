@@ -28,7 +28,7 @@ def adresse_finden(text: str) -> str:
 
 
 def betreff(titel: str, name: str) -> str:
-    return f"Bewerbung als {re.sub(r' *[(][^)]*[)]', '', titel).strip()} – {name}"
+    return f"Bewerbung als {titel} – {name}"
 
 
 def _gruss(anrede: str, e) -> str:

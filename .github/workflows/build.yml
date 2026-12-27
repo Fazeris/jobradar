@@ -63,11 +63,6 @@ jobs:
           $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
           [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
           $b.Save("$pwd\dist\bildschirm.png")
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Bildschirmfoto
-          path: dist/bildschirm.png
-          retention-days: 5
       - name: Selbst-Update prüfen
         shell: pwsh
         run: |
@@ -97,3 +92,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "build-${{ github.run_number }}" dist/Jobradar.exe --target ${{ github.sha }} --title "Jobradar Build ${{ github.run_number }}" --notes "Jobradar.exe laden, doppelklicken, Einrichten bestätigen."
+      - name: Bildschirmfoto der Probe ablegen
+        if: "contains(github.event.head_commit.message, '[probe]')"  # Vorabversionen lädt das Programm nicht
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "probe-${{ github.run_number }}" dist/bildschirm.png --prerelease --target ${{ github.sha }} --title "Probe ${{ github.run_number }}" --notes "Nur Bildschirmfoto."
