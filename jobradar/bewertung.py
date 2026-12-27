@@ -51,6 +51,9 @@ def stichwortnote(s: Stelle, e) -> tuple:
     if treffer:
         note += min(35, 7 * len(treffer))
         gruende.append("Kenntnisse: " + ", ".join(treffer[:6]))
+    if s.fern:
+        note -= 15
+        gruende.append("Außerhalb des Umkreises, Homeoffice-Anteil unklar")
     return min(note, 95), ". ".join(gruende)
 
 

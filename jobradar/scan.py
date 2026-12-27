@@ -1,4 +1,5 @@
 """Ein kompletter Durchlauf: suchen, Doppelte aussortieren, bewerten."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -38,6 +39,14 @@ def faellig(speicher, e, jetzt: datetime) -> bool:
     return bool(e.suchbegriffe) and (not naechster or jetzt >= datetime.fromisoformat(naechster))
 
 
+def _ergaenzt(quelle, s) -> bool:
+    try:
+        quelle.ergaenzen(s)
+        return True
+    except QuellenFehler:
+        return False
+
+
 def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None) -> Ergebnis:
     jetzt, erg = datetime.now(), Ergebnis()
     if speicher.merker("suchkennung") != e.suchkennung():
@@ -56,12 +65,10 @@ def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None) -> Erge
             continue
         neu = [s for s in stellen if not ausgeschlossen(s, e) and not speicher.bekannt(s)]
         ohne_text = 0
+        if hasattr(quelle, "ergaenzen"):
+            with ThreadPoolExecutor(4) as pool:
+                ohne_text = list(pool.map(lambda s: _ergaenzt(quelle, s), neu)).count(False)
         for s in neu:
-            if hasattr(quelle, "ergaenzen"):
-                try:
-                    quelle.ergaenzen(s)
-                except QuellenFehler:
-                    ohne_text += 1
             erg.neu += speicher.anlegen(s, *stichwortnote(s, e))
         if ohne_text:
             erg.fehler.append(f"{quelle.name}: {ohne_text} Stellen ohne Beschreibung")

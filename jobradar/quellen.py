@@ -9,6 +9,8 @@ from .modell import Stelle, normal, ohne_html
 
 KOPF = {"User-Agent": f"Jobradar/{__version__}", "Accept": "application/json"}
 BA = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service"
+GEHALT = {"STUNDENLOHN": "je Stunde", "MONATSGEHALT": "je Monat", "JAHRESGEHALT": "je Jahr"}
+ZEITRAEUME = (7, 14, 28)  # andere Werte ignoriert die Schnittstelle stillschweigend
 
 
 class QuellenFehler(Exception):
@@ -36,42 +38,60 @@ class Arbeitsagentur:
     def suchen(self, e, tage: int) -> list:
         funde = {}
         for begriff in e.suchbegriffe:
-            basis = {"was": begriff, "size": 100, "angebotsart": 1,
-                     "veroeffentlichtseit": min(tage, 100),
-                     "zeitarbeit": str(e.zeitarbeit).lower()}
-            laeufe = [{**basis, "wo": e.ort, "umkreis": e.umkreis}] if e.ort else [basis]
+            basis = {"was": begriff, "size": 100, "angebotsart": 1}
+            passend = [z for z in ZEITRAEUME if z >= tage]
+            if passend:
+                basis["veroeffentlichtseit"] = passend[0]
+            if not e.zeitarbeit:
+                basis["zeitarbeit"] = "false"  # "true" hieße: ausschließlich Zeitarbeit
             if e.arbeitszeit:
-                laeufe[0]["arbeitszeit"] = ";".join(e.arbeitszeit)
-            if e.remote and e.ort:
-                laeufe.append({**basis, "arbeitszeit": "ho"})
-            for params in laeufe:
-                ist_remote = params.get("arbeitszeit") == "ho"
-                for seite in (1, 2, 3):
-                    daten = _json(f"{BA}/pc/v4/jobs", {**params, "page": seite}, self.kopf)
-                    treffer = daten.get("stellenangebote") or []
-                    for t in treffer:
-                        s = self._stelle(t, ist_remote)
-                        funde.setdefault(s.quelle_id, s)
-                    if len(treffer) < 100:
-                        break
-                    time.sleep(0.3)
+                basis["arbeitszeit"] = ";".join(e.arbeitszeit)
+            if e.ort:
+                for t in self._seiten({**basis, "wo": e.ort, "umkreis": e.umkreis}):
+                    funde[t["referenznummer"]] = self._stelle(t, fern=False)
+            if e.remote or not e.ort:
+                # Der Homeoffice-Filter der Schnittstelle liefert nichts, das Feld im Treffer schon.
+                for t in self._seiten(basis):
+                    if not e.ort or t.get("homeofficemoeglich"):
+                        funde.setdefault(t["referenznummer"], self._stelle(t, fern=bool(e.ort)))
         return list(funde.values())
 
-    def _stelle(self, t: dict, remote: bool) -> Stelle:
-        ort = t.get("arbeitsort") or {}
+    def _seiten(self, params: dict):
+        for seite in range(1, 6):
+            daten = _json(f"{BA}/pc/v6/jobs", {**params, "page": seite}, self.kopf)
+            treffer = daten.get("ergebnisliste") or []
+            if not treffer and daten.get("maxErgebnisse") and seite == 1:
+                raise ValueError("Treffer gemeldet, aber keine Liste")
+            yield from treffer
+            if seite * 100 >= (daten.get("maxErgebnisse") or 0):
+                break
+            time.sleep(0.3)
+
+    def _stelle(self, t: dict, fern: bool) -> Stelle:
+        orte = t.get("stellenlokationen") or [{}]
+        nummer = t["referenznummer"]
+        prozent = t.get("homeofficeprozent") or 0
+        homeoffice = ""
+        if t.get("homeofficemoeglich"):
+            homeoffice = f"Homeoffice: {prozent} %" if prozent else "Homeoffice: nach Vereinbarung"
+        von, bis = t.get("gehaltsspanneVon"), t.get("gehaltsspanneBis")
+        betraege = [t["festgehalt"]] if t.get("festgehalt") else [b for b in (von, bis) if b]
+        gehalt = " bis ".join(f"{b:g}".replace(".", ",") if b < 1000 else f"{b:.0f}" for b in betraege)
         return Stelle(
-            quelle=self.name, quelle_id=t["refnr"], titel=t.get("titel") or t.get("beruf") or "",
-            firma=t.get("arbeitgeber") or "", ort=ort.get("ort") or "",
-            url=t.get("externeUrl")
-            or f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{t['refnr']}",
-            datum=(t.get("aktuelleVeroeffentlichungsdatum") or "")[:10], remote=remote)
+            quelle=self.name, quelle_id=nummer,
+            titel=t.get("stellenangebotsTitel") or t.get("hauptberuf") or "",
+            firma=t.get("firma") or "", ort=(orte[0].get("adresse") or {}).get("ort") or "",
+            url=t.get("externeURL") or f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{nummer}",
+            beschreibung=homeoffice, datum=t.get("datumErsteVeroeffentlichung") or "",
+            gehalt=f"{gehalt} € ({GEHALT.get(t.get('verguetungsangabe'), 'laut Anzeige')})" if gehalt else "",
+            remote=prozent >= 80, fern=fern and prozent < 80)
 
     def ergaenzen(self, s: Stelle) -> None:
         """Beschreibung nachladen, sie steht nicht im Suchergebnis."""
         code = base64.b64encode(s.quelle_id.encode()).decode()
         d = _json(f"{BA}/pc/v4/jobdetails/{code}", kopf=self.kopf)
-        s.beschreibung = ohne_html(d.get("stellenangebotsBeschreibung")
-                                   or d.get("stellenbeschreibung") or "")
+        text = ohne_html(d.get("stellenangebotsBeschreibung"))
+        s.beschreibung = "\n\n".join(x for x in (s.beschreibung, text) if x)
 
 
 class Arbeitnow:
@@ -80,7 +100,7 @@ class Arbeitnow:
     def suchen(self, e, tage: int) -> list:
         """Die Schnittstelle kennt keine Suche, deshalb wird hier gefiltert."""
         funde, grenze = [], time.time() - tage * 86400
-        for seite in range(1, 11):
+        for seite in range(1, 16):
             daten = _json("https://www.arbeitnow.com/api/job-board-api", {"page": seite})
             treffer = daten.get("data") or []
             for t in treffer:
@@ -94,8 +114,9 @@ class Arbeitnow:
                     remote=bool(t.get("remote")))
                 if self._passt(s, e):
                     funde.append(s)
-            aelteste = min((t.get("created_at") or 0 for t in treffer), default=0)
-            if not treffer or aelteste < grenze or not (daten.get("links") or {}).get("next"):
+            # Nicht streng nach Datum sortiert, daher erst aufhören, wenn eine ganze Seite zu alt ist.
+            neueste = max((t.get("created_at") or 0 for t in treffer), default=0)
+            if neueste < grenze or not (daten.get("links") or {}).get("next"):
                 break
             time.sleep(0.5)
         return funde

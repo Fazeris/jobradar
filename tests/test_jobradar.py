@@ -124,14 +124,37 @@ def test_ki_ausfall_wird_nachgeholt(e, sp):
 def test_arbeitsagentur(e, monkeypatch):
     aufrufe = []
 
+    def treffer(nr, **k):
+        return {"referenznummer": nr, "stellenangebotsTitel": "Webdesigner", "firma": "X",
+                "stellenlokationen": [{"adresse": {"ort": "Kronach"}}], **k}
+
     def antwort(url, params=None, kopf=None):
         aufrufe.append(params)
-        return {"stellenangebote": [{"refnr": "10-1-S", "titel": "Webdesigner",
-                                     "arbeitgeber": "X", "arbeitsort": {"ort": "Kronach"}}]}
+        liste = [treffer("nah")] if "wo" in params else [
+            treffer("buero"), treffer("hybrid", homeofficemoeglich=True),
+            treffer("remote", homeofficemoeglich=True, homeofficeprozent=100)]
+        return {"ergebnisliste": liste, "maxErgebnisse": len(liste)}
     monkeypatch.setattr(quellen, "_json", antwort)
-    funde = quellen.Arbeitsagentur().suchen(e, 5)
-    assert len(funde) == 1 and not funde[0].remote
-    assert aufrufe[0]["wo"] == "Kronach" and aufrufe[1]["arbeitszeit"] == "ho"
+    funde = {s.quelle_id: s for s in quellen.Arbeitsagentur().suchen(e, 5)}
+    assert set(funde) == {"nah", "hybrid", "remote"}
+    assert funde["nah"].ort == "Kronach" and not funde["nah"].fern
+    assert funde["hybrid"].fern and not funde["remote"].fern and funde["remote"].remote
+    assert aufrufe[0]["zeitarbeit"] == "false" and aufrufe[0]["veroeffentlichtseit"] == 7
+    e.zeitarbeit = True
+    quellen.Arbeitsagentur().suchen(e, 40)
+    assert "zeitarbeit" not in aufrufe[-1] and "veroeffentlichtseit" not in aufrufe[-1]
+
+
+def test_gehalt():
+    s = quellen.Arbeitsagentur()._stelle({"referenznummer": "1", "verguetungsangabe": "STUNDENLOHN",
+                                          "gehaltsspanneVon": 16.0, "gehaltsspanneBis": 20.54}, False)
+    assert s.gehalt == "16 bis 20,54 € (je Stunde)"
+
+
+def test_arbeitsagentur_neues_format_faellt_auf(e, sp, monkeypatch):
+    monkeypatch.setattr(quellen, "_json", lambda *a, **k: {"maxErgebnisse": 5, "anders": []})
+    erg = scan.scannen(e, sp, quellen=[quellen.Arbeitsagentur()])
+    assert "Format geändert" in erg.fehler[0]
 
 
 def test_arbeitnow_filter(e):

@@ -4,7 +4,7 @@ Windows-Programm, das alle 12 Stunden Stellenportale durchsucht, neue Stellen mi
 
 ## Quellen in Version 1
 - Bundesagentur für Arbeit (Schnittstelle ohne offizielle Zusage, kann sich ändern)
-- Arbeitnow
+- Arbeitnow (viele Stellen im Ausland, für Kronach meist nur Remote-Stellen interessant)
 - Adzuna, sobald ein eigener kostenloser Schlüssel eingetragen ist
 
 LinkedIn, Indeed, StepStone und Xing werden nicht ausgelesen. Geplant ist, deren Job-Mails auszuwerten (Version 2). Danach folgen Anschreiben, Mappe und Statusliste (Version 3).

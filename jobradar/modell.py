@@ -16,6 +16,7 @@ class Stelle:
     datum: str = ""
     gehalt: str = ""
     remote: bool = False
+    fern: bool = False  # außerhalb des Umkreises und nicht sicher remote, senkt die Note
 
     @property
     def schluessel(self) -> str:

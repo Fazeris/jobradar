@@ -88,8 +88,8 @@ class App:
         teile = ttk.PanedWindow(f, orient="vertical")
         teile.pack(fill="both", expand=True)
         rahmen = ttk.Frame(teile)
-        spalten = (("note", "Note", 50), ("titel", "Stelle", 380), ("firma", "Firma", 220),
-                   ("ort", "Ort", 150), ("quelle", "Quelle", 110), ("datum", "Datum", 85),
+        spalten = (("note", "Note", 50), ("titel", "Stelle", 330), ("firma", "Firma", 220),
+                   ("ort", "Ort", 150), ("quelle", "Quelle", 110), ("datum", "Datum", 95),
                    ("status", "Status", 90))
         self.tabelle = ttk.Treeview(rahmen, columns=[s[0] for s in spalten], show="headings",
                                     selectmode="browse")
@@ -121,7 +121,7 @@ class App:
     def _textfeld(self, eltern, titel: str, hinweis: str, hoehe: int) -> tk.Text:
         ttk.Label(eltern, text=titel, font="TkHeadingFont").pack(anchor="w", pady=(8, 0))
         ttk.Label(eltern, text=hinweis).pack(anchor="w")
-        feld = tk.Text(eltern, height=hoehe, wrap="word", font="TkDefaultFont")
+        feld = tk.Text(eltern, height=hoehe, width=40, wrap="word", font="TkDefaultFont")
         feld.pack(fill="both", expand=True, pady=(2, 0))
         return feld
 
