@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 
 import pytest
 
@@ -98,3 +100,49 @@ def test_aussendienst_woanders_sinkt():
     fern = Stelle("A", "1", "Sales Manager Gebiet München", ort="München", remote=True)
     echt = Stelle("A", "2", "Sales Manager", ort="München", remote=True)
     assert stichwortnote(fern, e)[0] == 38 and stichwortnote(echt, e)[0] == 68
+
+
+def haengt(monkeypatch, gerufen, schnell=()):
+    """Gemini nimmt die Anfrage an und schweigt, nur die Modelle in schnell antworten."""
+    def request(art, adresse, headers, timeout, **k):
+        if art == "GET":
+            return Antwort(200, {"models": [{"name": f"models/{n}", "supportedGenerationMethods": ["generateContent"]} for n in NAMEN]})
+        gerufen.append(adresse.split("/")[-1].split(":")[0])
+        if gerufen[-1] in schnell:
+            return gut('{"note": 3, "grund": ""}')
+        threading.Event().wait(20)
+    monkeypatch.setattr(ki.requests, "request", request)
+
+
+def test_schweigendes_modell_wird_schnell_ersetzt(monkeypatch):
+    gerufen = []
+    haengt(monkeypatch, gerufen, ["gemini-3.8-flash-lite"])
+    monkeypatch.setattr(ki, "JE_ANFRAGE", 0.5)
+    assert ki.Gemini("x").frage("s", "t", Urteil, True).note == 3
+    assert gerufen == ["gemini-flash-latest", "gemini-3.8-flash-lite"]
+
+
+def test_frist_gilt_ueber_alle_modelle(monkeypatch):
+    haengt(monkeypatch, [])
+    g, beginn = ki.Gemini("x"), time.monotonic()
+    g.frist_setzen(1)
+    with pytest.raises(KiFehler, match="zu lange"):
+        g.frage("s", "t", Urteil, True)
+    assert time.monotonic() - beginn < 3
+
+
+def test_ueberspringen_wirkt_sofort(monkeypatch):
+    haengt(monkeypatch, [])
+    g, beginn = ki.Gemini("x"), time.monotonic()
+    threading.Timer(0.5, g.stopp.set).start()
+    with pytest.raises(KiFehler, match="übersprungen"):
+        g.frage("s", "t", Urteil, True)
+    assert time.monotonic() - beginn < 3
+
+
+def test_denkstufe_unbekannt_dann_ohne(netz):
+    rufe, antworten = netz
+    antworten += [Antwort(400, {"error": {"message": "Thinking level is not supported"}}), gut('{"note": 5, "grund": ""}')]
+    assert ki.Gemini("x").frage("s", "t", Urteil).note == 5
+    regeln = rufe[2][3]["json"]["generationConfig"]
+    assert "thinkingConfig" not in regeln and "responseJsonSchema" in regeln

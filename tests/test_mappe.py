@@ -5,7 +5,7 @@ import pytest
 from pypdf import PdfReader
 
 from jobradar import ansicht, baukasten, blatt, mappe, rechtschreibung
-from jobradar.bewertung import ausgeschlossen, monatsgehalt, stichwortnote
+from jobradar.bewertung import KiFehler, ausgeschlossen, monatsgehalt, stichwortnote
 from jobradar.einstellungen import Einstellungen
 from jobradar.modell import Stelle
 from jobradar.profil import kontakt
@@ -307,3 +307,16 @@ def test_umbrochene_kenntnisse_bleiben_vollstaendig():
     cv, _ = baukasten.lebenslauf_lesen("KENNTNISSE\nService Customer Support, Customer\nSuccess, Telefonie\nSprachen: Deutsch", "")
     assert [(k.bereich, k.begriffe) for k in cv.kenntnisse] == [
         ("Service", ["Customer Support", "Customer Success", "Telefonie"]), ("Sprachen", ["Deutsch"])]
+
+
+def test_nachbessern_scheitert_erster_entwurf_bleibt(e, unterlagen, tmp_path):
+    ki = FalscheKi(unbelegt=(("Erfunden",), (), ()))
+    echt = ki.frage
+
+    def frage(*a, **k):
+        if len(ki.fragen) == 2:
+            raise KiFehler("Gemini hat zu lange gebraucht")
+        return echt(*a, **k)
+    ki.frage = frage
+    erg = mappe.bauen(STELLE, e, ki, unterlagen, tmp_path)
+    assert not erg["ohne_ki"] and erg["fassungen"][0]["unbelegt"] == ["Erfunden"]

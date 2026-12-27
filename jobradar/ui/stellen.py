@@ -1,7 +1,7 @@
 """Seite „Stellen“: Liste mit Filtern links, Details rechts."""
 import html
 import re
-from datetime import date
+from datetime import date, datetime
 
 from PySide6.QtCore import QAbstractListModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
@@ -13,6 +13,7 @@ from qfluentwidgets import (CaptionLabel, ComboBox, DropDownPushButton, FlowLayo
 
 from .. import ansicht
 from ..bewertung import BEHOERDE
+from ..ki import JE_MAPPE
 from ..modell import normal
 from .menue import stellenmenue
 from .stil import (STATUS, STATUSBILD, STATUSFARBE, Leer, Note, Schild, karte, leise, marke, ring, schrift, spalte, text,
@@ -347,6 +348,11 @@ class Detail(QStackedWidget):
         self.k_mehr.clicked.connect(lambda: stellenmenue(fenster, [self.s["id"]]).exec(
             self.k_mehr.mapToGlobal(self.k_mehr.rect().bottomLeft())))
         self.baustand, self.balken = text("", CaptionLabel, still=True), IndeterminateProgressBar(start=False)
+        self.k_ohne = PushButton("Ohne Gemini fertig bauen")
+        self.k_ohne.setToolTip("Nimmt sofort die Textbausteine, dauert etwa eine Sekunde")
+        self.k_ohne.clicked.connect(self.kern.ohne_gemini)
+        self.takt = QTimer(self, interval=1000)
+        self.takt.timeout.connect(self._bauzeile)
         self.reiter = SegmentedWidget()
         for k, name in self.REITER:
             self.reiter.addItem(k, name)
@@ -372,7 +378,7 @@ class Detail(QStackedWidget):
         fluss.setContentsMargins(0, 0, 0, 0)
         for w in (self.k_mappe, self.k_senden, self.k_weg, self.k_status, self.k_anzeige):
             fluss.addWidget(w)
-        k = karte(oben, 4, leiste, self.baustand, self.balken,
+        k = karte(oben, 4, leiste, zeile((self.baustand, 1), self.k_ohne), self.balken,
                   4, zeile(self.reiter, None), (self.inhalt, 1), rand=(22, 20, 22, 18), abstand=8)
         self.nichts = Leer(FluentIcon.SEARCH, "Keine Stelle ausgewählt", "Links eine Stelle anklicken.")
         self.addWidget(k)
@@ -479,6 +485,12 @@ class Detail(QStackedWidget):
 
     def _bauzeile(self):
         stand = self.stand.get(self.s["id"], "") if self.s else ""
+        gemini = stand.startswith("Gemini")
+        if gemini:
+            dauer = int((datetime.now() - self.kern.baubeginn).total_seconds())
+            stand += f" · {dauer} s, höchstens {JE_MAPPE // 60} Minuten"
+        self.k_ohne.setVisible(gemini)
+        self.takt.start() if gemini else self.takt.stop()
         self.baustand.setText(stand)
         self.baustand.setVisible(bool(stand))
         self.balken.setVisible(bool(stand))

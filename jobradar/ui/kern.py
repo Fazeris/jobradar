@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from .. import ansicht, mappe, scan, versand
 from ..bewertung import KiFehler, stichwortnote
 from ..einstellungen import Einstellungen, datenordner, schluessel_lesen
-from ..ki import Gemini
+from ..ki import JE_MAPPE, Gemini
 from ..modell import Stelle
 from ..postfach import Gmail, PostfachFehler, abgleichen
 from ..speicher import Speicher
@@ -41,6 +41,7 @@ class Kern(QObject):
         self.laeuft, self.protokolldatei = False, self.ordner / "protokoll.txt"
         self.protokoll = deque(self._altes_protokoll(), maxlen=2000)
         self.warteschlange, self.baut = deque(), 0
+        self.baubeginn, self.gemini = datetime.now(), None
         self.benotet = self.nochmal = False
         self._ruf.connect(lambda f: f())
         self._sichern = QTimer(self, singleShot=True, interval=700)
@@ -195,13 +196,18 @@ class Kern(QObject):
                 self.baustand.emit(i, "Wartet")
         self._naechste()
 
+    def ohne_gemini(self):
+        """Nicht länger warten, die laufende Mappe entsteht aus Textbausteinen."""
+        if self.gemini:
+            self.gemini.stopp.set()
+
     def _naechste(self):
         if self.baut or not self.warteschlange:
             return
         id_, aenderung = self.warteschlange.popleft()
         self.baut = id_
         s, e = dict(self.speicher.eine(id_)), replace(deepcopy(self.e), **aenderung)
-        beginn = datetime.now()
+        beginn = self.baubeginn = datetime.now()
         self.melden(f"Mappe: {s['titel'][:70]}, {s['firma'][:40]}, {'mit Gemini' if e.ki_mappe and schluessel_lesen('gemini') else 'mit Textbausteinen'}")
         schluessel = schluessel_lesen("gemini") if e.ki_mappe else ""
         unterlagen = mappe.Unterlagen(Path(e.lebenslauf) if e.lebenslauf else None, [Path(z) for z in e.zeugnisse],
@@ -211,7 +217,7 @@ class Kern(QObject):
             self._ruf.emit(lambda: (self.baustand.emit(id_, t), self.melden(f"    {t}")))
 
         def ende():
-            self.baut = 0
+            self.baut, self.gemini = 0, None
             self.baustand.emit(id_, "")
             self.geaendert.emit()
             self._naechste()
@@ -234,5 +240,8 @@ class Kern(QObject):
             self.melden(t)
             ende()
             self.baufehler.emit(id_, t)
-        self.im_hintergrund(lambda: mappe.bauen(s, e, Gemini(schluessel) if schluessel else None, unterlagen,
+        ki = self.gemini = Gemini(schluessel) if schluessel else None
+        if ki:
+            ki.frist_setzen(JE_MAPPE)
+        self.im_hintergrund(lambda: mappe.bauen(s, e, ki, unterlagen,
                                                 mappenordner(), melde), fertig, fehler)

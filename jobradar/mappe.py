@@ -297,25 +297,38 @@ def _entwerfen(s, e, ki, unterlagen: Unterlagen, melde) -> tuple:
         return entwurf, baukasten.vergleichen(entwurf), fehler
     anzeige, person = _anzeige(s), f"{_person(e, unterlagen.zeugnisse)}\n{_vorgaben(s, e)}"
     quelle, hinweis = f"{e.profiltext}\n{e.angaben}", ""
+    stand = None
     for versuch in (1, 2):
-        melde("Gemini schreibt alle Unterlagen" if versuch == 1 else "Gemini bessert nach")
-        entwurf = ki.frage(SCHREIBEN, f"{person}\n{anzeige}{hinweis}", Entwurf, gruendlich=True)
-        if len(entwurf.fassungen) != 3:
-            raise KiFehler("Gemini hat nicht drei Fassungen geliefert, bitte noch einmal")
-        _belegt(entwurf, s)
-        _saeubern(entwurf, s, quelle)
-        fehler = lebenslauf_pruefen(entwurf.lebenslauf, e.profiltext) if e.lebenslauf_neu else []
-        melde("Gemini vergleicht die Fassungen")
-        briefe = "\n".join(f"<anschreiben nummer=\"{i}\">\n{f.betreff}\n{f.anrede}\n" + "\n\n".join(f.absaetze)
-                           + "\n</anschreiben>" for i, f in enumerate(entwurf.fassungen, 1))
-        vergleich = ki.frage(PRUEFEN, f"{person}\n{anzeige}\n<unterlagen>\n{_texte(entwurf, ('profil', 'lebenslauf') if e.lebenslauf_neu else ('profil',))}\n"
-                             f"</unterlagen>\n{briefe}", Vergleich, gruendlich=True)
-        if len(vergleich.pruefungen) != 3:
-            raise KiFehler("Der Vergleich ist unvollständig, bitte noch einmal")
+        try:
+            erg = _gemini_runde(s, e, ki, melde, versuch, anzeige, person, quelle, hinweis)
+        except KiFehler:
+            if stand:  # der erste Entwurf ist fertig und geprüft, seine Befunde stehen in den Hinweisen
+                return stand
+            raise
+        stand = erg
+        _, vergleich, fehler = erg
         befunde = [*fehler, *vergleich.unterlagen_unbelegt, *(u for p in vergleich.pruefungen for u in p.unbelegt)]
         if not befunde:
             break
         hinweis = ("\nEin früherer Entwurf hatte diese Fehler, vermeide sie:\n" + "\n".join(f"- {b}" for b in befunde))
+    return stand
+
+
+def _gemini_runde(s, e, ki, melde, versuch, anzeige, person, quelle, hinweis) -> tuple:
+    melde("Gemini schreibt alle Unterlagen" if versuch == 1 else "Gemini bessert nach")
+    entwurf = ki.frage(SCHREIBEN, f"{person}\n{anzeige}{hinweis}", Entwurf, gruendlich=True)
+    if len(entwurf.fassungen) != 3:
+        raise KiFehler("Gemini hat nicht drei Fassungen geliefert, bitte noch einmal")
+    _belegt(entwurf, s)
+    _saeubern(entwurf, s, quelle)
+    fehler = lebenslauf_pruefen(entwurf.lebenslauf, e.profiltext) if e.lebenslauf_neu else []
+    melde("Gemini vergleicht die Fassungen")
+    briefe = "\n".join(f"<anschreiben nummer=\"{i}\">\n{f.betreff}\n{f.anrede}\n" + "\n\n".join(f.absaetze)
+                       + "\n</anschreiben>" for i, f in enumerate(entwurf.fassungen, 1))
+    vergleich = ki.frage(PRUEFEN, f"{person}\n{anzeige}\n<unterlagen>\n{_texte(entwurf, ('profil', 'lebenslauf') if e.lebenslauf_neu else ('profil',))}\n"
+                         f"</unterlagen>\n{briefe}", Vergleich, gruendlich=True)
+    if len(vergleich.pruefungen) != 3:
+        raise KiFehler("Der Vergleich ist unvollständig, bitte noch einmal")
     return entwurf, vergleich, fehler
 
 

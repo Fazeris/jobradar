@@ -1,6 +1,7 @@
 """Google Gemini mit kostenlosem Schlüssel. Freiwillig, ohne Schlüssel arbeiten die Textbausteine."""
 import json
 import re
+import threading
 import time
 
 import requests
@@ -8,12 +9,17 @@ from pydantic import ValidationError
 
 from .bewertung import SYSTEM, KiFehler, Profilvorschlag, Urteil, wunschtext
 
+JE_ANFRAGE, JE_MAPPE = 90, 180  # Sekunden
 ADRESSE = "https://generativelanguage.googleapis.com/v1beta/"
 KEINTEXT = re.compile(r"image|tts|live|audio|embed|robot|computer|vision|veo|imagen|exp|preview|pro\b|customtools|research")
 
 
 class Weiter(Exception):
     """Dieses Modell geht gerade nicht, das nächste versuchen."""
+
+
+class Traege(Weiter):
+    """Keine Antwort in der vorgesehenen Zeit."""
 
 
 def reihenfolge(namen: list, gruendlich: bool) -> list:
@@ -28,16 +34,47 @@ def reihenfolge(namen: list, gruendlich: bool) -> list:
 
 
 class Gemini:
-    def __init__(self, schluessel: str, warten=time.sleep):
+    def __init__(self, schluessel: str, warten=None):
         self.kopf = {"x-goog-api-key": "".join(schluessel.split())}
-        self.warten = warten
         self.modelle, self.gesperrt = None, set()
+        self.stopp, self.frist = threading.Event(), None
+        self.warten = warten or self.stopp.wait
+
+    def frist_setzen(self, sekunden: float) -> None:
+        """Ab jetzt höchstens so lange, über alle Anfragen und Modelle zusammen."""
+        self.frist = time.monotonic() + sekunden
+
+    def _rest(self) -> float:
+        rest = JE_ANFRAGE if self.frist is None else min(JE_ANFRAGE, self.frist - time.monotonic())
+        if self.stopp.is_set():
+            raise KiFehler("Gemini wurde übersprungen")
+        if rest <= 0:
+            raise KiFehler("Gemini hat zu lange gebraucht")
+        return rest
 
     def _abruf(self, art: str, pfad: str, **k):
-        try:
-            return requests.request(art, ADRESSE + pfad, headers=self.kopf, timeout=(10, 180), **k)
-        except requests.RequestException as f:
-            raise KiFehler(f"Gemini nicht erreichbar ({type(f).__name__})") from None
+        """Eigener Faden, damit Frist und Abbruch auch greifen, während die Verbindung wartet."""
+        rest, da, erg = self._rest(), threading.Event(), {}
+
+        def lauf():
+            try:
+                erg["antwort"] = requests.request(art, ADRESSE + pfad, headers=self.kopf, timeout=(10, rest), **k)
+            except Exception as f:
+                erg["fehler"] = f
+            da.set()
+        threading.Thread(target=lauf, daemon=True).start()
+        ende = time.monotonic() + rest
+        while not da.wait(0.2) and time.monotonic() < ende:
+            if self.stopp.is_set():
+                break
+        if "antwort" in erg:
+            return erg["antwort"]
+        if self.stopp.is_set():
+            raise KiFehler("Gemini wurde übersprungen")
+        fehler = erg.get("fehler")
+        if fehler is None or isinstance(fehler, requests.ReadTimeout):
+            raise Traege("antwortet nicht")
+        raise KiFehler(f"Gemini nicht erreichbar ({type(fehler).__name__})")
 
     @staticmethod
     def _meldung(antwort) -> str:
@@ -48,7 +85,10 @@ class Gemini:
 
     def verfuegbar(self) -> list:
         if self.modelle is None:
-            antwort = self._abruf("GET", "models", params={"pageSize": 1000})
+            try:
+                antwort = self._abruf("GET", "models", params={"pageSize": 1000})
+            except Traege:
+                raise KiFehler("Gemini antwortet nicht") from None
             if antwort.status_code in (400, 401, 403):
                 raise KiFehler("Gemini nimmt den Schlüssel nicht an: " + self._meldung(antwort))
             if antwort.status_code != 200:
@@ -61,7 +101,7 @@ class Gemini:
         antwort = self._abruf("POST", f"models/{modell}:generateContent", json=inhalt)
         if antwort.status_code == 429:
             pause = re.search(r'"retryDelay":\s*"(\d+)', antwort.text)
-            if versuche > 1 and pause and int(pause.group(1)) <= 60 and "PerDay" not in antwort.text:
+            if versuche > 1 and pause and int(pause.group(1)) <= 20 and "PerDay" not in antwort.text:
                 self.warten(int(pause.group(1)) + 1)
                 return self._senden(modell, inhalt, versuche - 1)
             raise Weiter("Tageslimit erreicht")
@@ -74,8 +114,11 @@ class Gemini:
         inhalt = {"systemInstruction": {"parts": [{"text": system}]},
                   "contents": [{"role": "user", "parts": [{"text": text}]}],
                   "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema,
-                                       "maxOutputTokens": 32000}}
+                                       "maxOutputTokens": 32000, "thinkingConfig": {"thinkingLevel": "low"}}}
         antwort = self._senden(modell, inhalt)
+        if antwort.status_code == 400 and "thinking" in antwort.text.lower():  # ältere Modelle kennen die Stufe nicht
+            del inhalt["generationConfig"]["thinkingConfig"]
+            antwort = self._senden(modell, inhalt)
         if antwort.status_code == 400 and "API key" not in antwort.text:
             # Schema oder Feld wird von diesem Modell nicht unterstützt: Schema in den Auftrag schreiben.
             inhalt["generationConfig"] = {"responseMimeType": "application/json"}
@@ -94,11 +137,14 @@ class Gemini:
     def frage(self, system: str, text: str, form, gruendlich: bool = False):
         grund = "kein passendes Modell"
         offen = [m for m in reihenfolge(self.verfuegbar(), gruendlich) if m not in self.gesperrt]
-        for modell in offen[:6]:
+        for _ in range(min(6, len(offen))):
+            modell = offen.pop(0)
             try:
                 return self._einmal(modell, system, text, form)
             except Weiter as f:
                 grund = str(f)
+                if isinstance(f, Traege):  # dann lieber gleich eines der schnellen Modelle
+                    offen.sort(key=lambda m: "lite" not in m)
                 if grund != "Antwort unlesbar":
                     self.gesperrt.add(modell)
         raise KiFehler(f"Gemini gerade nicht nutzbar: {grund}")
