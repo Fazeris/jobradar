@@ -13,9 +13,9 @@ We Work Remotely ist bewusst nicht dabei, die Bedingungen schließen Jobsuch-Die
 
 ## Installieren
 1. Unter „Actions“ den neuesten grünen Lauf öffnen und unten „Jobradar“ laden.
-2. ZIP entpacken, `Jobradar.exe` an einen festen Ort legen und starten. Die Datei ist nicht signiert, Windows kann beim ersten Start warnen.
+2. ZIP entpacken, `Jobradar.exe` doppelklicken und das Einrichten bestätigen. Das Programm legt sich nach `%LOCALAPPDATA%\Programs\Jobradar`, dazu Desktop-Symbol und Autostart. Die Datei ist nicht signiert, Windows kann beim ersten Start warnen.
 3. Reiter „Profil“: Lebenslauf und LinkedIn-PDF einlesen, Vorschläge prüfen, speichern.
-4. Reiter „Suche“: Ort, Umkreis und Ausschlüsse festlegen, „Mit Windows starten“ anhaken, speichern.
+4. Reiter „Suche“: Ort, Umkreis und Ausschlüsse festlegen, speichern.
 
 Beim Schließen läuft das Programm neben der Uhr weiter. Bei ausgeschaltetem PC wird nicht gesucht, verpasste Suchen werden nachgeholt.
 

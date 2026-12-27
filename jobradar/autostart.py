@@ -20,11 +20,11 @@ def aktiv() -> bool:
         return False
 
 
-def setzen(an: bool) -> None:
+def setzen(an: bool, exe: str = "") -> None:
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, PFAD, 0, winreg.KEY_SET_VALUE) as k:
         if an:
-            winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, _befehl())
+            winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, _befehl(exe))
         else:
             try:
                 winreg.DeleteValue(k, NAME)
@@ -32,5 +32,5 @@ def setzen(an: bool) -> None:
                 pass
 
 
-def _befehl() -> str:
-    return f'"{sys.executable}" --hintergrund'
+def _befehl(exe: str = "") -> str:
+    return f'"{exe or sys.executable}" --hintergrund'

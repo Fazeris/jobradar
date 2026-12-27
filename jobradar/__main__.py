@@ -38,6 +38,12 @@ def main():
         sys.stdout = sys.stdout or open(os.devnull, "w")
         code = selbsttest()
         os._exit(code)
+    from . import einrichten
+    if "--einrichten" in sys.argv:  # ohne Rückfrage, für den automatischen Test
+        einrichten.einrichten()
+        return
+    if einrichten.noetig() and einrichten.anbieten():
+        return
     waechter = socket.socket()
     try:
         waechter.bind(("127.0.0.1", PORT))
