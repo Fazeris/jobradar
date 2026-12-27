@@ -1,11 +1,12 @@
 """Ein kompletter Durchlauf: suchen, Doppelte aussortieren, bewerten."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from .bewertung import Ki, KiFehler, ausgeschlossen, stichwortnote
 from .einstellungen import schluessel_lesen
-from .quellen import Adzuna, Arbeitnow, Arbeitsagentur, QuellenFehler
+from .quellen import (Adzuna, Arbeitnow, Arbeitsagentur, Jobicy, Oberfrankenjobs, QuellenFehler,
+                      Remotely, Remotive, ortslage)
 
 ERSTER_ZEITRAUM = 14  # Tage
 
@@ -18,8 +19,10 @@ class Ergebnis:
     erreicht: int = 0
 
 
-def alle_quellen() -> list:
-    quellen = [Arbeitsagentur(), Arbeitnow()]
+def alle_quellen(e) -> list:
+    quellen = [Arbeitsagentur(), Oberfrankenjobs(), Arbeitnow()]
+    if e.remote:
+        quellen += [Remotely(), Remotive(), Jobicy()]
     app_id, app_key = schluessel_lesen("adzuna_id"), schluessel_lesen("adzuna_key")
     if app_id and app_key:
         quellen.append(Adzuna(app_id, app_key))
@@ -47,34 +50,99 @@ def _ergaenzt(quelle, s) -> bool:
         return False
 
 
+@dataclass
+class Lieferung:
+    treffer: int = 0
+    stellen: list = field(default_factory=list)
+    gesehen: list = field(default_factory=list)
+    fehler: str = ""
+    vollstaendig: bool = True
+
+
+def _lesen(quelle, e, speicher, tage: int, zentrum) -> Lieferung:
+    """Läuft je Quelle in einem eigenen Thread, geschrieben wird erst danach."""
+    gefunden = quelle.suchen(e, tage)
+    neu = [s for s in gefunden if not ausgeschlossen(s, e) and not speicher.bekannt(s)]
+    erg = Lieferung(treffer=len(gefunden))
+    if not getattr(quelle, "einzeln", False):
+        if hasattr(quelle, "ergaenzen"):
+            with ThreadPoolExecutor(4) as pool:
+                fehlt = list(pool.map(lambda s: _ergaenzt(quelle, s), neu)).count(False)
+            if fehlt:
+                erg.fehler = f"{fehlt} Stellen ohne Beschreibung"
+        erg.stellen = neu
+        return erg
+
+    if len(neu) > quelle.hoechstens:
+        erg.vollstaendig = False
+        erg.fehler = f"{len(neu) - quelle.hoechstens} weitere Anzeigen folgen beim nächsten Lauf"
+    fehler_in_folge = 0
+    for s in neu[:quelle.hoechstens]:
+        try:
+            quelle.ergaenzen(s)
+        except QuellenFehler as f:
+            if f.code in (404, 410):  # Anzeige inzwischen gelöscht
+                erg.gesehen.append(s.quelle_id)
+                continue
+            erg.vollstaendig, fehler_in_folge = False, fehler_in_folge + 1
+            erg.fehler = f"Anzeigen nicht ladbar: {f}"
+            if fehler_in_folge == 3:
+                break
+            continue
+        fehler_in_folge = 0
+        erg.gesehen.append(s.quelle_id)
+        if quelle.passt(s, e, zentrum) and not ausgeschlossen(s, e):
+            erg.stellen.append(s)
+    return erg
+
+
+def _zentrum(e, speicher, quellen):
+    if not e.ort or not any(getattr(q, "braucht_ort", False) for q in quellen):
+        return None
+    name = f"lage:{e.ort}"
+    if not speicher.merker(name):
+        lage = ortslage(e.ort)
+        if lage is None:
+            raise QuellenFehler(f"Ort „{e.ort}“ nicht gefunden")
+        speicher.merken(name, f"{lage[0]},{lage[1]}")
+    return tuple(float(x) for x in speicher.merker(name).split(","))
+
+
 def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None) -> Ergebnis:
     jetzt, erg = datetime.now(), Ergebnis()
     if speicher.merker("suchkennung") != e.suchkennung():
-        for q in ("Arbeitsagentur", "Arbeitnow", "Adzuna"):
-            speicher.merken(f"erfolg:{q}", "")
-        speicher.merken("suchkennung", e.suchkennung())
-    for quelle in quellen if quellen is not None else alle_quellen():
-        melde(f"{quelle.name} wird durchsucht")
-        try:
-            stellen = quelle.suchen(e, zeitraum(speicher, quelle.name, jetzt))
-        except QuellenFehler as f:
-            erg.fehler.append(f"{quelle.name}: {f}")
-            continue
-        except (KeyError, TypeError, AttributeError, ValueError) as f:
-            erg.fehler.append(f"{quelle.name}: Format geändert ({type(f).__name__})")
-            continue
-        neu = [s for s in stellen if not ausgeschlossen(s, e) and not speicher.bekannt(s)]
-        ohne_text = 0
-        if hasattr(quelle, "ergaenzen"):
-            with ThreadPoolExecutor(4) as pool:
-                ohne_text = list(pool.map(lambda s: _ergaenzt(quelle, s), neu)).count(False)
-        for s in neu:
-            erg.neu += speicher.anlegen(s, *stichwortnote(s, e))
-        if ohne_text:
-            erg.fehler.append(f"{quelle.name}: {ohne_text} Stellen ohne Beschreibung")
-        erg.erreicht += 1
-        speicher.merken(f"erfolg:{quelle.name}", jetzt.isoformat())
-        melde(f"{quelle.name}: {len(stellen)} Treffer, {len(neu)} noch nicht bekannt")
+        speicher.neue_suche(e.suchkennung())
+    quellen = alle_quellen(e) if quellen is None else quellen
+    try:
+        zentrum = _zentrum(e, speicher, quellen)
+    except QuellenFehler as f:
+        # Ohne Lage kein Umkreis: diese Quellen auslassen statt Stellen von überall zu melden.
+        erg.fehler.append(f"Umkreis nicht bestimmbar: {f}")
+        quellen = [q for q in quellen if not getattr(q, "braucht_ort", False)]
+        zentrum = None
+    melde("Durchsucht werden: " + ", ".join(q.name for q in quellen))
+    with ThreadPoolExecutor(max(1, len(quellen))) as pool:
+        laeufe = {pool.submit(_lesen, q, e, speicher, zeitraum(speicher, q.name, jetzt), zentrum): q
+                  for q in quellen}
+        for lauf in as_completed(laeufe):
+            name = laeufe[lauf].name
+            try:
+                lieferung = lauf.result()
+            except QuellenFehler as f:
+                erg.fehler.append(f"{name}: {f}")
+                continue
+            except (KeyError, TypeError, AttributeError, ValueError) as f:
+                erg.fehler.append(f"{name}: Format geändert ({type(f).__name__})")
+                continue
+            if lieferung.fehler:
+                erg.fehler.append(f"{name}: {lieferung.fehler}")
+            neu = sum(speicher.anlegen(s, *stichwortnote(s, e)) for s in lieferung.stellen)
+            speicher.gesehen(name, lieferung.gesehen)
+            erg.neu += neu
+            erg.erreicht += 1
+            if lieferung.vollstaendig:
+                speicher.merken(f"erfolg:{name}", jetzt.isoformat())
+            melde(f"{name}: {lieferung.treffer} Treffer, {neu} neu")
 
     if e.ki_aktiv and ki is None:
         schluessel = schluessel_lesen("anthropic")

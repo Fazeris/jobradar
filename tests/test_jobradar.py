@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta
 
 import pytest
@@ -184,3 +185,86 @@ def test_vorschlag_und_html():
     begriffe, kenntnisse = vorschlag("Webdesigner bei X\nKenntnisse: WordPress, HTML")
     assert "Webdesigner" in begriffe and {"WordPress", "HTML"} <= set(kenntnisse)
     assert ohne_html("<p>A &amp; B</p><script>x</script><li>C</li>") == "A & B\nC"
+
+
+SITEMAP = """<url><loc>https://oberfrankenjobs.de/job/webdesigner-mwd-1</loc><lastmod>2026-12-01</lastmod></url>
+<url><loc>https://oberfrankenjobs.de/job/webdesigner-hof-2</loc></url>
+<url><loc>https://oberfrankenjobs.de/job/koch-3</loc></url>
+<url><loc>https://fremd.example/job/webdesigner-4</loc></url>"""
+
+
+def anzeige(ort, breite, laenge):
+    return ("<script type='application/ld+json'>" + json.dumps({
+        "@type": "JobPosting", "title": "Webdesigner (m/w/d)", "description": "A&amp;nbsp;B",
+        "hiringOrganization": {"name": ort + " GmbH"}, "employmentType": "FULL_TIME",
+        "jobLocation": {"address": {"addressLocality": ort},
+                        "geo": {"latitude": breite, "longitude": laenge}}}) + "</script>")
+
+
+@pytest.fixture
+def portal(monkeypatch, sp):
+    abrufe = []
+    seiten = {"sitemap.xml?page=1": SITEMAP, "sitemap.xml?page=2": "",
+              "mwd-1": anzeige("Kronach", "50.24", "11.33"), "hof-2": anzeige("Köln", "50.94", "6.96")}
+
+    def holen(url, params=None, kopf=None):
+        abrufe.append(url)
+        inhalt = next(v for k, v in seiten.items() if url.endswith(k))
+        if isinstance(inhalt, Exception):
+            raise inhalt
+        return type("Antwort", (), {"text": inhalt})
+    monkeypatch.setattr(quellen, "_holen", holen)
+    monkeypatch.setattr(quellen.time, "sleep", lambda s: None)
+    sp.merken("lage:Kronach", "50.2421,11.3322")
+    return abrufe, seiten
+
+
+def test_oberfrankenjobs_umkreis_und_kein_zweiter_abruf(e, sp, portal):
+    abrufe, _ = portal
+    erg = scan.scannen(e, sp, quellen=[quellen.Oberfrankenjobs()])
+    assert erg.fehler == [] and [z["firma"] for z in sp.liste()] == ["Kronach GmbH"]
+    assert not any("koch" in u or "fremd" in u for u in abrufe)
+    vorher = len(abrufe)
+    scan.scannen(e, sp, quellen=[quellen.Oberfrankenjobs()])
+    assert len(abrufe) == vorher + 2  # nur die beiden Sitemaps
+
+
+def test_ladefehler_wird_spaeter_wiederholt(e, sp, portal):
+    _, seiten = portal
+    gut, seiten["mwd-1"] = seiten["mwd-1"], quellen.QuellenFehler("Antwort 503", 503)
+    erg = scan.scannen(e, sp, quellen=[quellen.Oberfrankenjobs()])
+    assert erg.neu == 0 and "503" in erg.fehler[0]
+    seiten["mwd-1"] = gut
+    assert scan.scannen(e, sp, quellen=[quellen.Oberfrankenjobs()]).neu == 1
+
+
+def test_obergrenze_setzt_beim_naechsten_lauf_fort(e, sp, portal):
+    e.ort = ""
+    q = quellen.Oberfrankenjobs()
+    q.hoechstens = 1
+    assert scan.scannen(e, sp, quellen=[q]).neu == 1
+    assert sp.merker("erfolg:oberfrankenJOBS") == ""
+    assert scan.scannen(e, sp, quellen=[q]).neu == 1
+
+
+def test_arbeitszeit_filter(e, sp, portal):
+    e.arbeitszeit = ["tz"]
+    assert scan.scannen(e, sp, quellen=[quellen.Oberfrankenjobs()]).neu == 0
+
+
+def test_umlaute_in_adressen(e):
+    e.suchbegriffe = ["Kaufmännischer Angestellter"]
+    q = quellen.Oberfrankenjobs()
+    for name in ("kaufmaennischer-angestellter-mwd", "kaufmannischer-angestellter"):
+        assert q._begriff_in_adresse(q.start + name, e)
+
+
+def test_entfernung():
+    assert 45 < quellen.entfernung((50.2421, 11.3322), (49.8917, 10.8917)) < 55  # Kronach, Bamberg
+
+
+def test_remote_quellen_nur_mit_remote(e, monkeypatch):
+    monkeypatch.setattr(scan, "schluessel_lesen", lambda n: "")
+    assert len(scan.alle_quellen(e)) == 6
+    e.remote = False
+    assert [q.name for q in scan.alle_quellen(e)] == ["Arbeitsagentur", "oberfrankenJOBS", "Arbeitnow"]

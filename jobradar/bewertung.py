@@ -26,7 +26,7 @@ class Urteil(BaseModel):
 
 
 class Profilvorschlag(BaseModel):
-    suchbegriffe: list[str] = Field(description="3 bis 8 kurze deutsche Berufsbezeichnungen")
+    suchbegriffe: list[str] = Field(description="5 bis 12 kurze Berufsbezeichnungen, deutsch und englisch, mit Synonymen")
     kenntnisse: list[str] = Field(description="bis zu 25 Kenntnisse, je 1 bis 3 Wörter")
 
 

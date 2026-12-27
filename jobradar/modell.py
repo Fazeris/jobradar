@@ -1,7 +1,7 @@
 """Eine Stelle, einheitlich über alle Quellen."""
 import html
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -17,6 +17,8 @@ class Stelle:
     gehalt: str = ""
     remote: bool = False
     fern: bool = False  # außerhalb des Umkreises und nicht sicher remote, senkt die Note
+    lage: tuple | None = None  # Breite, Länge
+    arten: list = field(default_factory=list)  # FULL_TIME, PART_TIME
 
     @property
     def schluessel(self) -> str:

@@ -1,6 +1,12 @@
 """Abfrage der Stellenquellen. Jede Quelle liefert eine Liste von Stelle."""
 import base64
+import html
+import json
+import re
 import time
+import unicodedata
+from datetime import datetime, timedelta
+from math import asin, cos, radians, sin, sqrt
 
 import requests
 
@@ -10,25 +16,50 @@ from .modell import Stelle, normal, ohne_html
 KOPF = {"User-Agent": f"Jobradar/{__version__}", "Accept": "application/json"}
 BA = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service"
 GEHALT = {"STUNDENLOHN": "je Stunde", "MONATSGEHALT": "je Monat", "JAHRESGEHALT": "je Jahr"}
+ARTEN = {"vz": ["FULL_TIME"], "tz": ["PART_TIME"], "mj": ["PART_TIME"]}
 ZEITRAEUME = (7, 14, 28)  # andere Werte ignoriert die Schnittstelle stillschweigend
 
 
 class QuellenFehler(Exception):
-    pass
+    def __init__(self, text: str, code: int = 0):
+        super().__init__(text)
+        self.code = code
 
 
-def _json(url: str, params=None, kopf=None) -> dict:
+def _holen(url: str, params=None, kopf=None):
     try:
         antwort = requests.get(url, params=params, headers={**KOPF, **(kopf or {})}, timeout=30)
     except requests.RequestException as f:
         # Nur der Fehlertyp: der volle Text enthält die Adresse samt Zugangsschlüssel.
         raise QuellenFehler(f"nicht erreichbar ({type(f).__name__})") from None
     if antwort.status_code != 200:
-        raise QuellenFehler(f"Antwort {antwort.status_code}")
+        raise QuellenFehler(f"Antwort {antwort.status_code}", antwort.status_code)
+    return antwort
+
+
+def _json(url: str, params=None, kopf=None) -> dict:
     try:
-        return antwort.json()
+        return _holen(url, params, kopf).json()
     except ValueError:
         raise QuellenFehler("Antwort ist kein JSON") from None
+
+
+def begriff_im_titel(titel: str, e) -> bool:
+    titel = normal(titel)
+    return any(all(w in titel for w in normal(b).split()) for b in e.suchbegriffe if normal(b))
+
+
+def ortslage(ort: str):
+    """Koordinaten des Suchorts, die Arbeitsagentur liefert sie zu jeder Umkreissuche mit."""
+    daten = _json(f"{BA}/pc/v6/jobs", {"wo": ort, "umkreis": 10, "size": 1}, Arbeitsagentur.kopf)
+    punkte = (daten.get("woOutput") or {}).get("koordinaten") or []
+    return (punkte[0]["lat"], punkte[0]["lon"]) if punkte else None
+
+
+def entfernung(a, b) -> float:
+    (b1, l1), (b2, l2) = [(radians(x), radians(y)) for x, y in (a, b)]
+    h = sin((b2 - b1) / 2) ** 2 + cos(b1) * cos(b2) * sin((l2 - l1) / 2) ** 2
+    return 12742 * asin(sqrt(h))
 
 
 class Arbeitsagentur:
@@ -124,8 +155,7 @@ class Arbeitnow:
     @staticmethod
     def _passt(s: Stelle, e) -> bool:
         ort_ok = (s.remote and e.remote) or not e.ort or normal(e.ort) in normal(s.ort)
-        titel = normal(s.titel)
-        return ort_ok and any(all(w in titel for w in normal(b).split()) for b in e.suchbegriffe)
+        return ort_ok and begriff_im_titel(s.titel, e)
 
 
 class Adzuna:
@@ -158,3 +188,137 @@ class Adzuna:
                     datum=(t.get("created") or "")[:10], gehalt=gehalt))
             time.sleep(0.5)
         return list(funde.values())
+
+
+class Sitemapquelle:
+    """Portal ohne Schnittstelle: Stellenliste aus der Sitemap, Details aus dem JobPosting-Block.
+
+    Abgerufen werden nur Anzeigen, deren Adresse zu einem Suchbegriff passt, einzeln und mit Pause.
+    """
+    einzeln = True
+    name = ""
+    sitemaps = ()
+    start = ""
+    pause = 10
+    hoechstens = 40
+    braucht_ort = False
+
+    def suchen(self, e, tage: int) -> list:
+        funde = []
+        for nr, adresse in enumerate(self.sitemaps):
+            if nr:
+                time.sleep(self.pause)
+            for block in re.findall(r"(?s)<url>.*?</url>", _holen(adresse).text):
+                ort = re.search(r"<loc>([^<]+)</loc>", block)
+                stand = re.search(r"<lastmod>([^<]+)</lastmod>", block)
+                url = html.unescape(ort.group(1)) if ort else ""
+                if url.startswith(self.start) and self._begriff_in_adresse(url, e):
+                    name = url[len(self.start):]
+                    funde.append(Stelle(self.name, name, name.replace("-", " "), url=url,
+                                        datum=stand.group(1)[:10] if stand else ""))
+        funde.sort(key=lambda s: s.datum, reverse=True)
+        return self._zeitraum(funde, tage)
+
+    def _zeitraum(self, funde: list, tage: int) -> list:
+        return funde
+
+    def _begriff_in_adresse(self, url: str, e) -> bool:
+        adresse = url[len(self.start):].lower()
+        for b in e.suchbegriffe:
+            # Umlaute stehen je nach Portal als "ae" oder als "a" in der Adresse.
+            ohne = unicodedata.normalize("NFKD", b).encode("ascii", "ignore").decode()
+            for form in (normal(b), normal(ohne)):
+                if form and all(w in adresse for w in form.split()):
+                    return True
+        return False
+
+    def ergaenzen(self, s: Stelle) -> None:
+        d = self._jobposting(_holen(s.url).text)
+        time.sleep(self.pause)
+        orte = d.get("jobLocation") or {}
+        orte = orte if isinstance(orte, list) else [orte]
+        ort = orte[0] if orte else {}
+        s.titel = ohne_html(html.unescape(d.get("title") or s.titel))
+        s.firma = (d.get("hiringOrganization") or {}).get("name") or ""
+        s.ort = (ort.get("address") or {}).get("addressLocality") or ""
+        s.beschreibung = ohne_html(html.unescape(d.get("description") or ""))
+        s.datum = (d.get("datePosted") or s.datum)[:10]
+        s.remote = d.get("jobLocationType") == "TELECOMMUTE"
+        geo = ort.get("geo") or {}
+        s.lage = None
+        if geo.get("latitude") and geo.get("longitude"):
+            s.lage = (float(geo["latitude"]), float(geo["longitude"]))
+        art = d.get("employmentType") or []
+        s.arten = [art] if isinstance(art, str) else art
+
+    @staticmethod
+    def _jobposting(seite: str) -> dict:
+        for block in re.findall(r"(?s)<script[^>]*ld\+json[^>]*>(.*?)</script>", seite):
+            try:
+                daten = json.loads(block)
+            except ValueError:
+                continue
+            for d in daten if isinstance(daten, list) else [daten]:
+                if isinstance(d, dict) and d.get("@type") == "JobPosting":
+                    return d
+        raise QuellenFehler("Anzeige ohne lesbare Daten", 404)
+
+    def passt(self, s: Stelle, e, zentrum) -> bool:
+        if not begriff_im_titel(s.titel, e):
+            return False
+        gesucht = {a for z in e.arbeitszeit for a in ARTEN[z]}
+        bekannt = set(s.arten) & {"FULL_TIME", "PART_TIME"}
+        if gesucht and bekannt and not gesucht & bekannt:
+            return False
+        if s.remote and e.remote:
+            return True
+        return not (zentrum and s.lage) or entfernung(zentrum, s.lage) <= e.umkreis
+
+
+class Oberfrankenjobs(Sitemapquelle):
+    name = "oberfrankenJOBS"
+    start = "https://oberfrankenjobs.de/job/"
+    sitemaps = tuple(f"https://oberfrankenjobs.de/default_oberfranken/sitemap.xml?page={n}"
+                     for n in (1, 2))
+    braucht_ort = True
+    # 10 Sekunden Abstand verlangt die robots.txt. Das Datum in der Sitemap ist dort kein
+    # Anzeigendatum, deshalb zählt nur, ob die Anzeige schon bekannt ist.
+
+
+class Remotely(Sitemapquelle):
+    name = "remotely.de"
+    start = "https://www.remotely.de/job/"
+    sitemaps = ("https://www.remotely.de/sitemap-jobs.xml",)
+    pause = 3
+    hoechstens = 60
+
+    def _zeitraum(self, funde: list, tage: int) -> list:
+        ab = (datetime.now() - timedelta(days=tage)).strftime("%Y-%m-%d")
+        return [s for s in funde if s.datum >= ab]
+
+
+class Remotive:
+    name = "Remotive"
+    ERLAUBT = ("germany", "europe", "worldwide", "emea", "anywhere", "eu", "dach")
+
+    def suchen(self, e, tage: int) -> list:
+        funde = []
+        for t in _json("https://remotive.com/api/remote-jobs").get("jobs") or []:
+            gebiet = f" {normal(t.get('candidate_required_location'))} "
+            if begriff_im_titel(t["title"], e) and any(f" {g} " in gebiet for g in self.ERLAUBT):
+                funde.append(Stelle(
+                    self.name, str(t["id"]), t["title"], t.get("company_name") or "", "",
+                    t.get("url") or "", ohne_html(t.get("description")),
+                    (t.get("publication_date") or "")[:10], t.get("salary") or "", True))
+        return funde
+
+
+class Jobicy:
+    name = "Jobicy"
+
+    def suchen(self, e, tage: int) -> list:
+        daten = _json("https://jobicy.com/api/v2/remote-jobs", {"count": 100, "geo": "germany"})
+        return [Stelle(self.name, str(t["id"]), html.unescape(t["jobTitle"]),
+                       html.unescape(t.get("companyName") or ""), "", t.get("url") or "",
+                       ohne_html(t.get("jobDescription")), (t.get("pubDate") or "")[:10], "", True)
+                for t in daten.get("jobs") or [] if begriff_im_titel(html.unescape(t["jobTitle"]), e)]

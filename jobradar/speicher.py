@@ -20,6 +20,9 @@ class Speicher:
                 gehalt TEXT, remote INTEGER, gefunden TEXT, wort_note INTEGER DEFAULT 0,
                 ki_note INTEGER, grund TEXT DEFAULT '', status TEXT DEFAULT 'neu',
                 gemeldet INTEGER DEFAULT 0)""")
+            # Abgerufene, aber verworfene oder doppelte Anzeigen, damit sie nicht erneut geladen werden
+            db.execute("CREATE TABLE IF NOT EXISTS gesehen (quelle TEXT, quelle_id TEXT, "
+                       "PRIMARY KEY (quelle, quelle_id))")
             db.execute("CREATE TABLE IF NOT EXISTS merker (name TEXT PRIMARY KEY, wert TEXT)")
 
     @contextmanager
@@ -36,8 +39,20 @@ class Speicher:
     def bekannt(self, stelle: Stelle) -> bool:
         with self._db() as db:
             return db.execute(
-                "SELECT 1 FROM stellen WHERE schluessel=? OR (quelle=? AND quelle_id=?)",
-                (stelle.schluessel, stelle.quelle, stelle.quelle_id)).fetchone() is not None
+                "SELECT 1 FROM stellen WHERE schluessel=? OR (quelle=? AND quelle_id=?) "
+                "UNION SELECT 1 FROM gesehen WHERE quelle=? AND quelle_id=?",
+                (stelle.schluessel, *[stelle.quelle, stelle.quelle_id] * 2)).fetchone() is not None
+
+    def gesehen(self, quelle: str, ids: list) -> None:
+        with self._db() as db:
+            db.executemany("INSERT OR IGNORE INTO gesehen VALUES (?,?)", [(quelle, i) for i in ids])
+
+    def neue_suche(self, kennung: str) -> None:
+        """Andere Suche: wieder den vollen Zeitraum ansehen und Verworfenes neu prüfen."""
+        with self._db() as db:
+            db.execute("DELETE FROM merker WHERE name LIKE 'erfolg:%'")
+            db.execute("DELETE FROM gesehen")
+            db.execute("INSERT OR REPLACE INTO merker VALUES ('suchkennung',?)", (kennung,))
 
     def anlegen(self, s: Stelle, wort_note: int, grund: str) -> bool:
         with self._db() as db:

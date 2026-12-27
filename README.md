@@ -4,10 +4,12 @@ Windows-Programm, das alle 12 Stunden Stellenportale durchsucht, neue Stellen mi
 
 ## Quellen in Version 1
 - Bundesagentur für Arbeit (Schnittstelle ohne offizielle Zusage, kann sich ändern)
+- oberfrankenJOBS.de und remotely.de: Stellenliste aus der Sitemap, abgerufen werden nur Anzeigen mit passendem Titel, mit Pause (10 und 3 Sekunden)
+- Remotive und Jobicy (Remote, vor allem englische Titel)
 - Arbeitnow (viele Stellen im Ausland, für Kronach meist nur Remote-Stellen interessant)
 - Adzuna, sobald ein eigener kostenloser Schlüssel eingetragen ist
 
-LinkedIn, Indeed, StepStone und Xing werden nicht ausgelesen. Geplant ist, deren Job-Mails auszuwerten (Version 2). Danach folgen Anschreiben, Mappe und Statusliste (Version 3).
+We Work Remotely ist bewusst nicht dabei, die Bedingungen schließen Jobsuch-Dienste aus. LinkedIn, Indeed, StepStone und Xing werden nicht ausgelesen. Geplant ist, deren Job-Mails auszuwerten (Version 2). Danach folgen Anschreiben, Mappe und Statusliste (Version 3).
 
 ## Installieren
 1. Unter „Actions“ den neuesten grünen Lauf öffnen und unten „Jobradar“ laden.

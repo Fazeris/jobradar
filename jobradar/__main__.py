@@ -59,6 +59,7 @@ def main():
 
     threading.Thread(target=warten, daemon=True).start()
     app.root.mainloop()
+    os._exit(0)  # sonst wartet Python auf laufende Abrufe der Suche
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ class Einstellungen:
     def suchkennung(self) -> str:
         """Ändert sich diese Kennung, wird wieder der volle Zeitraum durchsucht."""
         return json.dumps([sorted(self.suchbegriffe), self.ort, self.umkreis, self.remote,
-                           sorted(self.arbeitszeit), self.zeitarbeit])
+                           sorted(self.arbeitszeit), self.zeitarbeit, sorted(self.ausschluss)])
 
 
 def schluessel_lesen(name: str) -> str:
