@@ -31,3 +31,29 @@ def vorschlag(text: str) -> tuple:
             berufe.setdefault(normal(t), t)
     alles = f" {normal(text)} "
     return list(berufe.values())[:8], [k for k in KENNTNISSE if f" {normal(k)} " in alles]
+
+
+VORLAGEN = {
+    "Kundenservice": ["Kundenberater", "Kundenbetreuer", "Kundenservice", "Customer Support", "Customer Success",
+                      "Servicecenter"],
+    "Vertrieb": ["Vertriebsinnendienst", "Sales Manager", "Vertriebsmitarbeiter", "Account Manager"],
+    "Büro und Verwaltung": ["Sachbearbeiter", "Bürokraft", "Verwaltungsangestellter", "Verwaltungskraft",
+                            "Serviceeinheit", "Sekretär", "Bürosachbearbeiter"],
+    "IT-Ausbildung": ["Fachinformatiker", "Digitalisierungsmanagement", "IT-System-Management", "IT-Systemkaufmann"],
+    "Web und Medien": ["Webdesigner", "Webentwickler", "Mediengestalter", "Content Manager", "SEO Manager",
+                       "Social Media Manager"],
+    "Videoschnitt": ["Cutter", "Video Editor", "Videoproducer"],
+}
+
+
+def kontakt(text: str) -> dict:
+    """Name und Kontaktdaten aus dem Lebenslauf, nur als Vorschlag zum Prüfen."""
+    muster = {
+        "name": r"\A\s*((?:[A-ZÄÖÜ][a-zäöüß]+[ -]){1,3}[A-ZÄÖÜ][a-zäöüß]+)(?=[A-ZÄÖÜ\n]|$)",
+        "strasse": r"(?m)^\s*([A-ZÄÖÜ][\wäöüß. -]*(?i:stra(?:ß|ss)e|str\.|weg|platz|allee|gasse|ring) \d+ ?[a-z]?)\b",
+        "plz_ort": r"\b(\d{5} [A-ZÄÖÜ][a-zäöüß]+(?:[ -][A-ZÄÖÜ][a-zäöüß]+)*)",
+        "telefon": r"((?:\+49|\b0)[\d /()-]{7,}\d)",
+        "mail": r"([\w.+-]+@[\w-]+\.[\w.]+\w)",
+    }
+    treffer = {k: re.search(m, text) for k, m in muster.items()}
+    return {k: t.group(1).strip() for k, t in treffer.items() if t}

@@ -1,7 +1,14 @@
 """Bewertung: immer ein Stichwortabgleich, auf Wunsch zusätzlich durch Claude."""
 from pydantic import BaseModel, Field
 
+import re
+
 from .modell import Stelle, normal
+
+AUSBILDUNG = re.compile(r"\b(ausbildung|azubi\w*|auszubildende\w*|duales? studium)\b")
+BEHOERDE = re.compile(r"\b(stadt|gemeinde|markt|landkreis|landratsamt|freistaat|regierung|bezirk|bund|bundes\w+|landes\w+"
+                      r"|ministerium|finanzamt|amtsgericht|landgericht|polizei\w*|behoerde|universitaet|hochschule"
+                      r"|anstalt|koerperschaft|kommunal\w*|verwaltungsgemeinschaft|zweckverband)\b")
 
 SYSTEM = """Du bewertest, wie gut eine Stellenanzeige zu einer Person passt.
 Note 0 bis 100: ab 80 sehr passend, 60 bis 79 passend mit Lücken, 40 bis 59 nur teilweise, darunter unpassend.
@@ -32,7 +39,34 @@ class Profilvorschlag(BaseModel):
 
 def ausgeschlossen(s: Stelle, e) -> bool:
     text = f" {normal(s.titel)} {normal(s.firma)} "
+    if "ausbildung" not in e.angebote and AUSBILDUNG.search(text):
+        return True
     return any(f" {normal(a)} " in text for a in e.ausschluss if normal(a))
+
+
+def monatsgehalt(gehalt: str) -> float:
+    """Höchster genannter Betrag, umgerechnet auf brutto im Monat. 0, wenn unklar."""
+    if "€" not in gehalt:
+        return 0
+    zahlen = [float(z.replace(".", "").replace(",", ".")) for z in
+              re.findall(r"\d+(?:\.\d{3})*(?:,\d+)?", gehalt)]
+    wert = max(zahlen, default=0)
+    if "Stunde" in gehalt or 0 < wert < 200:
+        return wert * 173
+    if "Jahr" in gehalt or wert >= 12000:
+        return wert / 12
+    return wert
+
+
+def wunschtext(e) -> str:
+    teile = [e.wuensche] if e.wuensche else []
+    if e.mindestgehalt:
+        teile.append(f"mindestens {e.mindestgehalt} € brutto im Monat")
+    if e.homeoffice != "egal":
+        teile.append(f"Homeoffice {e.homeoffice}")
+    if e.oeffentlich:
+        teile.append("öffentlicher Dienst bevorzugt")
+    return ". ".join(teile) or "keine"
 
 
 def stichwortnote(s: Stelle, e) -> tuple:
@@ -54,7 +88,25 @@ def stichwortnote(s: Stelle, e) -> tuple:
     if s.fern:
         note -= 15
         gruende.append("Außerhalb des Umkreises, Homeoffice-Anteil unklar")
-    return min(note, 95), ". ".join(gruende)
+    if e.homeoffice != "egal":
+        if s.remote or re.search(r"homeoffice|home office|remote|mobiles arbeiten|telearbeit", alles):
+            note += 8
+            gruende.append("Homeoffice möglich")
+        elif e.homeoffice == "unbedingt":
+            note -= 30
+            gruende.append("Kein Homeoffice genannt")
+    firma = normal(s.firma)
+    if any(f" {normal(w)} " in f" {firma} " for w in e.wunschfirmen if normal(w)):
+        note += 20
+        gruende.append("Wunschfirma")
+    if e.oeffentlich and BEHOERDE.search(firma):
+        note += 8
+        gruende.append("Öffentlicher Dienst")
+    gehalt = monatsgehalt(s.gehalt)
+    if e.mindestgehalt and gehalt and gehalt < e.mindestgehalt:
+        note -= 20
+        gruende.append(f"Gehalt etwa {gehalt:.0f} € im Monat, unter deinem Minimum")
+    return max(0, min(note, 100)), ". ".join(gruende)
 
 
 class Ki:
@@ -64,12 +116,13 @@ class Ki:
         self.client = anthropic.Anthropic(api_key=schluessel, timeout=120)
         self.modell = modell
 
-    def _frage(self, system: str, text: str, form):
+    def frage(self, system: str, text: str, form, gruendlich: bool = False):
         a = self.anthropic
+        client = self.client.with_options(timeout=400) if gruendlich else self.client
         try:
-            antwort = self.client.messages.parse(
-                model=self.modell, max_tokens=8000, system=system,
-                output_config={"effort": "low"},
+            antwort = client.messages.parse(
+                model=self.modell, max_tokens=16000 if gruendlich else 8000, system=system,
+                output_config={"effort": "medium" if gruendlich else "low"},
                 messages=[{"role": "user", "content": text}], output_format=form)
         except a.AuthenticationError:
             raise KiFehler("Claude-Schlüssel wird nicht angenommen") from None
@@ -87,16 +140,16 @@ class Ki:
 
     def bewerten(self, zeile, e) -> Urteil:
         system = SYSTEM.format(profil=e.profiltext or ", ".join(e.kenntnisse),
-                               gesucht=", ".join(e.suchbegriffe), wuensche=e.wuensche or "keine")
+                               gesucht=", ".join(e.suchbegriffe), wuensche=wunschtext(e))
         text = (f"<anzeige>\nTitel: {zeile['titel']}\nFirma: {zeile['firma']}\n"
                 f"Ort: {zeile['ort']}{' (remote)' if zeile['remote'] else ''}\n"
                 f"Gehalt: {zeile['gehalt'] or 'keine Angabe'}\n\n{zeile['beschreibung']}\n</anzeige>")
-        urteil = self._frage(system, text, Urteil)
+        urteil = self.frage(system, text, Urteil)
         urteil.note = max(0, min(100, urteil.note))
         return urteil
 
     def profil(self, text: str) -> Profilvorschlag:
-        return self._frage(
+        return self.frage(
             "Leite aus dem Lebenslauf Suchbegriffe für Stellenportale und belegte Kenntnisse ab. "
             "Nimm nur auf, was im Text steht oder direkt daraus folgt.",
             f"<lebenslauf>\n{text}\n</lebenslauf>", Profilvorschlag)

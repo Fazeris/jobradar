@@ -16,6 +16,7 @@ from .modell import Stelle, normal, ohne_html
 KOPF = {"User-Agent": f"Jobradar/{__version__}", "Accept": "application/json"}
 BA = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service"
 GEHALT = {"STUNDENLOHN": "je Stunde", "MONATSGEHALT": "je Monat", "JAHRESGEHALT": "je Jahr"}
+ANGEBOTE = {"arbeit": 1, "ausbildung": 4}
 ARTEN = {"vz": ["FULL_TIME"], "tz": ["PART_TIME"], "mj": ["PART_TIME"]}
 ZEITRAEUME = (7, 14, 28)  # andere Werte ignoriert die Schnittstelle stillschweigend
 
@@ -68,14 +69,14 @@ class Arbeitsagentur:
 
     def suchen(self, e, tage: int) -> list:
         funde = {}
-        for begriff in e.suchbegriffe:
-            basis = {"was": begriff, "size": 100, "angebotsart": 1}
+        for begriff, art in ((b, a) for b in e.suchbegriffe for a in ANGEBOTE if a in e.angebote):
+            basis = {"was": begriff, "size": 100, "angebotsart": ANGEBOTE[art]}
             passend = [z for z in ZEITRAEUME if z >= tage]
             if passend:
                 basis["veroeffentlichtseit"] = passend[0]
             if not e.zeitarbeit:
                 basis["zeitarbeit"] = "false"  # "true" hieße: ausschließlich Zeitarbeit
-            if e.arbeitszeit:
+            if e.arbeitszeit and art == "arbeit":
                 basis["arbeitszeit"] = ";".join(e.arbeitszeit)
             if e.ort:
                 for t in self._seiten({**basis, "wo": e.ort, "umkreis": e.umkreis}):
@@ -105,6 +106,9 @@ class Arbeitsagentur:
         homeoffice = ""
         if t.get("homeofficemoeglich"):
             homeoffice = f"Homeoffice: {prozent} %" if prozent else "Homeoffice: nach Vereinbarung"
+        if t.get("stellenangebotsart") == "AUSBILDUNG":
+            beginn = ((t.get("eintrittszeitraum") or {}).get("von") or "")[:10]
+            homeoffice = "\n".join(x for x in (f"Ausbildung, Beginn {beginn}".removesuffix(", Beginn "), homeoffice) if x)
         von, bis = t.get("gehaltsspanneVon"), t.get("gehaltsspanneBis")
         betraege = [t["festgehalt"]] if t.get("festgehalt") else [b for b in (von, bis) if b]
         gehalt = " bis ".join(f"{b:g}".replace(".", ",") if b < 1000 else f"{b:.0f}" for b in betraege)

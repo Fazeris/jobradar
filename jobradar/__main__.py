@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import traceback
+from datetime import datetime
 
 PORT = 47653  # nur auf dem eigenen Rechner, verhindert einen zweiten Start
 
@@ -24,7 +25,13 @@ def selbsttest() -> int:
         app = App(mit_symbol=sys.platform == "win32")
         if sys.platform == "win32":
             assert app.symbol, "kein Taskleistensymbol"
-        app.root.update()
+        for name in app.seiten:
+            app.seite(name)
+            app.root.update()
+        from . import mappe
+        ab = mappe.Absender("Test", "Weg 1", "96317 Kronach", "", "")
+        fassung = mappe.Fassung(betreff="Test", anrede="Hallo,", absaetze=["Größe"])
+        assert mappe.anschreiben_pdf(fassung, ["Firma"], ab, None, datetime.now())[1]
         app.beenden()
         return 0
     except Exception:

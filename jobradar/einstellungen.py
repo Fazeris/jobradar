@@ -39,6 +39,25 @@ class Einstellungen:
     ki_modell: str = MODELLE[0]
     ki_limit: int = 25
     mail_adresse: str = ""
+    angebote: list = field(default_factory=lambda: ["arbeit", "ausbildung"])
+    homeoffice: str = "egal"  # egal, lieber, unbedingt
+    mindestgehalt: int = 0  # brutto im Monat, 0 = egal
+    oeffentlich: bool = False
+    wunschfirmen: list = field(default_factory=list)
+    hoechstalter: int = 0  # Tage, 0 = egal
+    firmen_verbergen: bool = False
+    sortierung: str = "Relevanz"
+    aussehen: str = "System"
+    # Für Bewerbungsmappen
+    name: str = ""
+    strasse: str = ""
+    plz_ort: str = ""
+    telefon: str = ""
+    mail: str = ""
+    angaben: str = ""
+    lebenslauf: str = ""
+    zeugnisse: list = field(default_factory=list)
+    unterschrift: str = ""
 
     @classmethod
     def laden(cls, ordner: Path) -> "Einstellungen":
@@ -57,7 +76,8 @@ class Einstellungen:
     def suchkennung(self) -> str:
         """Ändert sich diese Kennung, wird wieder der volle Zeitraum durchsucht."""
         return json.dumps([sorted(self.suchbegriffe), self.ort, self.umkreis, self.remote,
-                           sorted(self.arbeitszeit), self.zeitarbeit, sorted(self.ausschluss)])
+                           sorted(self.arbeitszeit), self.zeitarbeit, sorted(self.ausschluss),
+                           sorted(self.angebote)])
 
 
 def schluessel_lesen(name: str) -> str:

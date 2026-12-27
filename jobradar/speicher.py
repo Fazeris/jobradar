@@ -23,8 +23,13 @@ class Speicher:
             # Abgerufene, aber verworfene oder doppelte Anzeigen, damit sie nicht erneut geladen werden
             db.execute("CREATE TABLE IF NOT EXISTS gesehen (quelle TEXT, quelle_id TEXT, "
                        "PRIMARY KEY (quelle, quelle_id))")
-            if "bewerbung" not in [z["name"] for z in db.execute("PRAGMA table_info(stellen)")]:
-                db.execute("ALTER TABLE stellen ADD COLUMN bewerbung TEXT DEFAULT ''")
+            da = {z["name"] for z in db.execute("PRAGMA table_info(stellen)")}
+            for spalte, art in (("bewerbung", "TEXT DEFAULT ''"), ("mappe", "TEXT DEFAULT ''"),
+                                ("fern", "INTEGER DEFAULT 0")):
+                if spalte not in da:
+                    db.execute(f"ALTER TABLE stellen ADD COLUMN {spalte} {art}")
+                    if spalte == "fern":
+                        db.execute("UPDATE stellen SET fern=1 WHERE grund LIKE '%Außerhalb des Umkreises%'")
             db.execute("CREATE TABLE IF NOT EXISTS mails (uid INTEGER PRIMARY KEY, datum TEXT, "
                        "gesendet INTEGER, betreff TEXT, gegenueber TEXT, text TEXT, bewerbung INTEGER)")
             db.execute("CREATE TABLE IF NOT EXISTS merker (name TEXT PRIMARY KEY, wert TEXT)")
@@ -62,10 +67,10 @@ class Speicher:
         with self._db() as db:
             cur = db.execute("""INSERT OR IGNORE INTO stellen
                 (schluessel,quelle,quelle_id,titel,firma,ort,url,beschreibung,datum,gehalt,remote,
-                 gefunden,wort_note,grund) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 gefunden,wort_note,grund,fern) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (s.schluessel, s.quelle, s.quelle_id, s.titel, s.firma, s.ort, s.url,
                  s.beschreibung, s.datum, s.gehalt, int(s.remote),
-                 datetime.now().isoformat(timespec="seconds"), wort_note, grund))
+                 datetime.now().isoformat(timespec="seconds"), wort_note, grund, int(s.fern)))
             return cur.rowcount == 1
 
     def ohne_ki(self, limit: int) -> list:
@@ -95,7 +100,19 @@ class Speicher:
             wo += " AND status<>'ausgeblendet'"
         with self._db() as db:
             return db.execute(f"SELECT *, {NOTE} AS note FROM stellen WHERE {wo} "
-                              "ORDER BY note DESC, gefunden DESC LIMIT 1000", werte).fetchall()
+                              "ORDER BY note DESC, gefunden DESC", werte).fetchall()
+
+    def neu_benoten(self, benote) -> None:
+        """Nach geänderten Einstellungen. Bewertungen von Claude und ihre Begründung bleiben."""
+        with self._db() as db:
+            for z in db.execute("SELECT * FROM stellen").fetchall():
+                note, grund = benote(z)
+                db.execute("UPDATE stellen SET wort_note=?, grund=CASE WHEN ki_note IS NULL THEN ? "
+                           "ELSE grund END WHERE id=?", (note, grund, z["id"]))
+
+    def mappe_setzen(self, id_: int, ordner: str) -> None:
+        with self._db() as db:
+            db.execute("UPDATE stellen SET mappe=? WHERE id=?", (ordner, id_))
 
     def eine(self, id_: int):
         with self._db() as db:

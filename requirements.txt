@@ -1,7 +1,9 @@
 anthropic>=2.25,<3
+customtkinter>=5.2
 keyring>=25
 Pillow>=11
 pydantic>=2
 pypdf>=5
 pystray>=0.19.5
+reportlab>=4.2
 requests>=2.32
