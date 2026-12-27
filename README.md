@@ -1,0 +1,24 @@
+# Jobradar
+
+Windows-Programm, das alle 12 Stunden Stellenportale durchsucht, neue Stellen mit dem eigenen Profil abgleicht und passende meldet.
+
+## Quellen in Version 1
+- Bundesagentur für Arbeit (Schnittstelle ohne offizielle Zusage, kann sich ändern)
+- Arbeitnow
+- Adzuna, sobald ein eigener kostenloser Schlüssel eingetragen ist
+
+LinkedIn, Indeed, StepStone und Xing werden nicht ausgelesen. Geplant ist, deren Job-Mails auszuwerten (Version 2). Danach folgen Anschreiben, Mappe und Statusliste (Version 3).
+
+## Installieren
+1. Unter „Actions“ den neuesten grünen Lauf öffnen und unten „Jobradar“ laden.
+2. ZIP entpacken, `Jobradar.exe` an einen festen Ort legen und starten. Die Datei ist nicht signiert, Windows kann beim ersten Start warnen.
+3. Reiter „Profil“: Lebenslauf und LinkedIn-PDF einlesen, Vorschläge prüfen, speichern.
+4. Reiter „Suche“: Ort, Umkreis und Ausschlüsse festlegen, „Mit Windows starten“ anhaken, speichern.
+
+Beim Schließen läuft das Programm neben der Uhr weiter. Bei ausgeschaltetem PC wird nicht gesucht, verpasste Suchen werden nachgeholt.
+
+## Daten
+Alles liegt in `%LOCALAPPDATA%\Jobradar`, Schlüssel in der Windows-Anmeldeinformationsverwaltung. Suchbegriffe und Ort gehen an die Portale. Profiltext und Anzeige gehen nur bei eingeschalteter KI-Bewertung an Anthropic. Lebensläufe und Schlüssel gehören nicht in dieses Repo.
+
+## Entwickeln
+`pip install -r requirements.txt pytest`, dann `python start.py` oder `python -m pytest`.

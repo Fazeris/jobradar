@@ -1,0 +1,44 @@
+"""Eine Stelle, einheitlich über alle Quellen."""
+import html
+import re
+from dataclasses import dataclass
+
+
+@dataclass
+class Stelle:
+    quelle: str
+    quelle_id: str
+    titel: str
+    firma: str = ""
+    ort: str = ""
+    url: str = ""
+    beschreibung: str = ""
+    datum: str = ""
+    gehalt: str = ""
+    remote: bool = False
+
+    @property
+    def schluessel(self) -> str:
+        """Gleicher Titel, gleiche Firma, gleicher Ort = gleiche Stelle, egal aus welcher Quelle."""
+        firma = re.sub(r"\b(gmbh|ag|kg|co|se|ug|mbh|e v|ohg)\b", " ", normal(self.firma))
+        titel = normal(re.sub(r"\([^)]*\)", " ", self.titel))
+        ort = normal(re.split(r"[,(/]", self.ort)[0])
+        ort = re.sub(r"^\d+\s*", "", ort)
+        if not firma.strip():
+            return f"{self.quelle}|{self.quelle_id}"
+        return "|".join(" ".join(t.split()) for t in (titel, firma, ort))
+
+
+def normal(text: str) -> str:
+    text = (text or "").lower()
+    for alt, neu in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.replace(alt, neu)
+    return " ".join(re.sub(r"[^a-z0-9+#]+", " ", text).split())
+
+
+def ohne_html(text: str) -> str:
+    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text or "")
+    text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|h\d)>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    text = re.sub(r"[ \t\xa0]+", " ", text)
+    return re.sub(r"\s*\n\s*(\n\s*)*", "\n", text).strip()

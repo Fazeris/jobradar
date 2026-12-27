@@ -1,0 +1,28 @@
+name: Windows-Programm bauen
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  bauen:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest pyinstaller
+      - run: python -m pytest -q
+      - run: pyinstaller --noconfirm --onefile --windowed --name Jobradar --collect-submodules keyring.backends --hidden-import pystray._win32 start.py
+      - name: Fertige exe prüfen
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/Jobradar.exe -ArgumentList '--selbsttest' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Selbsttest hängt' }
+          if ($p.ExitCode -ne 0) { Get-Content selbsttest-fehler.txt; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jobradar
+          path: dist/Jobradar.exe
+          if-no-files-found: error

@@ -1,0 +1,163 @@
+from datetime import datetime, timedelta
+
+import pytest
+
+from jobradar import quellen, scan
+from jobradar.bewertung import KiFehler, Urteil, ausgeschlossen, stichwortnote
+from jobradar.einstellungen import Einstellungen
+from jobradar.modell import Stelle, ohne_html
+from jobradar.profil import vorschlag
+from jobradar.speicher import Speicher
+
+
+@pytest.fixture
+def e():
+    return Einstellungen(suchbegriffe=["Webdesigner"], kenntnisse=["WordPress", "Figma"])
+
+
+@pytest.fixture
+def sp(tmp_path):
+    return Speicher(tmp_path / "t.db")
+
+
+def stelle(id_="1", titel="Webdesigner (m/w/d)", firma="Muster GmbH", quelle="A", **k):
+    return Stelle(quelle, id_, titel, firma, k.pop("ort", "Kronach"), **k)
+
+
+class Quelle:
+    def __init__(self, stellen=(), name="A", fehler=None):
+        self.stellen, self.name, self.fehler, self.tage = stellen, name, fehler, []
+
+    def suchen(self, e, tage):
+        self.tage.append(tage)
+        if self.fehler:
+            raise self.fehler
+        return list(self.stellen)
+
+
+def test_doppelte_ueber_quellen(e, sp):
+    a = Quelle([stelle()])
+    b = Quelle([stelle("x", "Webdesigner", "Muster", quelle="B", ort="Kronach, Bayern")], "B")
+    erg = scan.scannen(e, sp, quellen=[a, b])
+    assert erg.neu == 1 and len(erg.melden) == 1
+
+
+def test_ohne_firma_nicht_zusammengefasst():
+    assert stelle("1", firma="").schluessel != stelle("2", firma="").schluessel
+
+
+def test_nur_einmal_melden(e, sp):
+    assert len(scan.scannen(e, sp, quellen=[Quelle([stelle()])]).melden) == 1
+    erg = scan.scannen(e, sp, quellen=[Quelle([stelle()])])
+    assert erg.neu == 0 and erg.melden == []
+
+
+def test_fehler_einer_quelle_stoppt_andere_nicht(e, sp):
+    erg = scan.scannen(e, sp, quellen=[
+        Quelle(name="Kaputt", fehler=quellen.QuellenFehler("Antwort 500")), Quelle([stelle()])])
+    assert erg.neu == 1 and erg.fehler == ["Kaputt: Antwort 500"]
+    assert sp.merker("erfolg:Kaputt") == ""
+
+
+def test_alles_aus_wird_bald_wiederholt(e, sp):
+    scan.scannen(e, sp, quellen=[Quelle(fehler=quellen.QuellenFehler("weg"))])
+    assert not scan.faellig(sp, e, datetime.now())
+    assert scan.faellig(sp, e, datetime.now() + timedelta(minutes=31))
+    assert sp.merker("letzter_scan") == ""
+
+
+def test_zwoelf_stunden(e, sp):
+    assert scan.faellig(sp, e, datetime.now())
+    scan.scannen(e, sp, quellen=[Quelle()])
+    assert not scan.faellig(sp, e, datetime.now() + timedelta(hours=11))
+    assert scan.faellig(sp, e, datetime.now() + timedelta(hours=12, minutes=1))
+
+
+def test_zeitraum_deckt_pause_und_neue_suche_ab(e, sp):
+    q = Quelle(name="Adzuna")
+    scan.scannen(e, sp, quellen=[q])
+    scan.scannen(e, sp, quellen=[q])
+    sp.merken("erfolg:Adzuna", (datetime.now() - timedelta(days=9)).isoformat())
+    scan.scannen(e, sp, quellen=[q])
+    e.suchbegriffe.append("Mediengestalter")
+    scan.scannen(e, sp, quellen=[q])
+    assert q.tage == [14, 2, 11, 14]
+
+
+def test_ausschluss_nur_ganze_woerter(e):
+    e.ausschluss = ["Praktikum", "AG"]
+    assert ausgeschlossen(stelle(titel="Praktikum Webdesign"), e)
+    assert not ausgeschlossen(stelle(firma="Agentur Nord"), e)
+
+
+def test_stichwortnote(e):
+    hoch, grund = stichwortnote(stelle(beschreibung="Figma und WordPress"), e)
+    tief, _ = stichwortnote(stelle(titel="Koch"), e)
+    assert hoch == 74 and tief == 30 and "Figma" in grund
+
+
+class KiAttrappe:
+    def __init__(self, note=20, fehler=False):
+        self.note, self.fehler, self.anzahl = note, fehler, 0
+
+    def bewerten(self, zeile, e):
+        self.anzahl += 1
+        if self.fehler:
+            raise KiFehler("Limit")
+        return Urteil(note=self.note, grund="passt nicht")
+
+
+def test_ki_note_geht_vor(e, sp):
+    e.ki_aktiv = True
+    erg = scan.scannen(e, sp, quellen=[Quelle([stelle()])], ki=KiAttrappe())
+    assert erg.melden == [] and sp.liste()[0]["note"] == 20
+
+
+def test_ki_ausfall_wird_nachgeholt(e, sp):
+    e.ki_aktiv = True
+    erg = scan.scannen(e, sp, quellen=[Quelle([stelle()])], ki=KiAttrappe(fehler=True))
+    assert len(erg.melden) == 1 and "abgebrochen" in erg.fehler[0]
+    scan.scannen(e, sp, quellen=[Quelle()], ki=KiAttrappe(90))
+    assert sp.liste()[0]["note"] == 90
+
+
+def test_arbeitsagentur(e, monkeypatch):
+    aufrufe = []
+
+    def antwort(url, params=None, kopf=None):
+        aufrufe.append(params)
+        return {"stellenangebote": [{"refnr": "10-1-S", "titel": "Webdesigner",
+                                     "arbeitgeber": "X", "arbeitsort": {"ort": "Kronach"}}]}
+    monkeypatch.setattr(quellen, "_json", antwort)
+    funde = quellen.Arbeitsagentur().suchen(e, 5)
+    assert len(funde) == 1 and not funde[0].remote
+    assert aufrufe[0]["wo"] == "Kronach" and aufrufe[1]["arbeitszeit"] == "ho"
+
+
+def test_arbeitnow_filter(e):
+    passt = quellen.Arbeitnow._passt
+    assert passt(stelle(ort="Berlin", remote=True), e)
+    assert not passt(stelle(ort="Berlin"), e)
+    assert not passt(stelle(titel="Koch"), e)
+
+
+def test_schluessel_nicht_in_fehlertext(monkeypatch):
+    import requests
+
+    def kaputt(*a, **k):
+        raise requests.ConnectionError("https://api.adzuna.com/?app_key=GEHEIM")
+    monkeypatch.setattr(requests, "get", kaputt)
+    with pytest.raises(quellen.QuellenFehler) as f:
+        quellen._json("https://x")
+    assert "GEHEIM" not in str(f.value)
+
+
+def test_einstellungen_rundlauf(tmp_path, e):
+    e.speichern(tmp_path)
+    assert Einstellungen.laden(tmp_path) == e
+
+
+def test_vorschlag_und_html():
+    begriffe, kenntnisse = vorschlag("Webdesigner bei X\nKenntnisse: WordPress, HTML")
+    assert "Webdesigner" in begriffe and {"WordPress", "HTML"} <= set(kenntnisse)
+    assert ohne_html("<p>A &amp; B</p><script>x</script><li>C</li>") == "A & B\nC"
