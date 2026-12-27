@@ -1,0 +1,251 @@
+"""Liest Bewerbungsmails aus Gmail (nur lesend) und gleicht sie mit den Funden ab."""
+import email
+import email.errors
+import email.header
+import email.policy
+import imaplib
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from email.utils import getaddresses
+
+from .modell import normal, ohne_html
+
+SERVER = "imap.gmail.com"
+ANFRAGE = ("newer_than:1y -in:drafts {subject:bewerbung subject:initiativbewerbung subject:beworben "
+           'subject:application subject:applying "ihre bewerbung" "deine bewerbung" '
+           '"thank you for applying"}')
+HOECHSTENS = 1000
+ANFANG = 100_000  # Bytes je Mail, Anhänge werden nicht geladen
+FRISCH = timedelta(days=120)  # ältere Bewerbungen gelten nur noch als Hinweis auf die Firma
+
+UNFERTIG = re.compile(r"unvollst|abschlie(ß|ss)en|application key|incomplete|nicht abgeschlossen", re.I)
+BESTAETIGT = re.compile(
+    r"dank\w* f(ü|ue)r (ihre|deine|die (zusendung|(ü|ue)bersendung|einsendung))[\w\s-]{0,40}bewerb"
+    r"|(eingang|erhalt)\w* (ihrer|deiner|der) bewerb|bewerbung\w*[^.\n]{0,60}(erhalten|eingegangen|angekommen)"
+    r"|bewerbung wurde|(ihre|deine) bewerbung (bei|als|um|auf|f(ü|ue)r|zum|zur)\b"
+    r"|(zu|r) (ihrer|deiner) bewerbung|bei uns beworben|bewerbung (ü|ue)ber indeed|eingangsbest(ä|ae)tigung"
+    r"|absage|thank you for (applying|your application)|(received|submitted) your application"
+    r"|your application (for|to|as|was|has)", re.I)
+ANTWORT = re.compile(r"^\s*(aw|re|antwort|auto\w*|automat\w+ \w+)\s*:.*bewerbung", re.I)
+ZITAT = re.compile(r"(?im)^\s*(>|(von|from|gesendet|sent):|-{3,}.*(nachricht|message)|.*\bschrieb\b.*:\s*$)")
+
+RECHTSFORM = r"gmbh|mbh|ag|kg|kgaa|ohg|ug|se|e v|ev|gbr|inc|ltd|llc|b v|co"
+FUELLWORT = {"und", "the", "der", "die", "das", "deutschland", "germany", "group", "gruppe",
+             "holding", "haftungsbeschraenkt", "i", "g"}
+ALLERWELT = {"team", "karriere", "career", "jobs", "job", "personal", "recruiting", "bewerbung",
+             "service", "kundenservice", "stadt", "bayern", "bund", "deutsche", "firma", "autohaus",
+             "praxis", "info", "mail", "digital", "medien", "marketing", "vertrieb", "agentur",
+             "office", "support", "work", "home", "people", "talent", "media", "online"}
+TITELFUELLER = {"fuer", "oder", "eine", "einen", "beim", "alle", "gender", "genders", "divers",
+                "vollzeit", "teilzeit", "remote", "homeoffice", "sowie", "with", "from"}
+
+
+class PostfachFehler(Exception):
+    pass
+
+
+@dataclass
+class Mail:
+    uid: int
+    datum: str
+    gesendet: bool
+    betreff: str
+    gegenueber: str  # Namen und Adressen der anderen Seite
+    text: str
+    bewerbung: bool
+
+
+def _text(nachricht) -> str:
+    teile = []
+    for teil in nachricht.walk():
+        if teil.get_content_type() not in ("text/plain", "text/html") or teil.get_filename():
+            continue
+        roh = teil.get_payload(decode=True) or b""
+        try:
+            text = roh.decode(teil.get_content_charset() or "utf-8", "replace")
+        except LookupError:
+            text = roh.decode("utf-8", "replace")
+        teile.append(ohne_html(text) if teil.get_content_type() == "text/html" else text)
+    return "\n".join(teile)
+
+
+def lesen(uid: int, datum: str, gesendet: bool, roh: bytes) -> Mail:
+    n = email.message_from_bytes(roh, policy=email.policy.compat32)
+
+    roh_kopf = {k.lower(): v for k, v in reversed(list(n.raw_items()))}
+
+    def kopf(name):
+        # Manche Absender schreiben Umlaute unkodiert in den Kopf.
+        wert = str(roh_kopf.get(name.lower(), "")).encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+        try:
+            return str(email.header.make_header(email.header.decode_header(wert)))
+        except (LookupError, ValueError, email.errors.HeaderParseError):
+            return wert
+
+    betreff = " ".join(kopf("Subject").split())
+    gegenueber = " ".join(f"{name} <{adresse}>" for name, adresse in
+                          getaddresses([kopf("To" if gesendet else "From")]))
+    text = _text(n)
+    if not gesendet:
+        # Zitierte eigene Bewerbungen nennen frühere Arbeitgeber, die zählen nicht.
+        zitat = ZITAT.search(text)
+        text = text[:zitat.start()] if zitat else text
+    text = text[:6000]
+    if UNFERTIG.search(betreff):
+        zaehlt = False
+    elif gesendet:
+        zaehlt = bool(re.search(r"bewerbung|application", betreff, re.I))
+    else:
+        zaehlt = bool(ANTWORT.search(betreff) or BESTAETIGT.search(f"{betreff}\n{text[:2500]}"))
+    return Mail(uid, datum, gesendet, betreff, gegenueber, text, zaehlt)
+
+
+class Gmail:
+    def __init__(self, adresse: str, passwort: str):
+        self.adresse, self.passwort = adresse.strip(), "".join(passwort.split())
+
+    def _verbinden(self):
+        return imaplib.IMAP4_SSL(SERVER, timeout=40)
+
+    def neue(self, kennung: str, bekannt: set, melde=lambda t: None):
+        """Liefert (Kennung des Postfachs, neue Mails). Andere Kennung heißt: alles neu gelesen."""
+        try:
+            im = self._verbinden()
+        except OSError:
+            raise PostfachFehler("Gmail nicht erreichbar") from None
+        try:
+            try:
+                im.login(self.adresse, self.passwort)
+            except imaplib.IMAP4.error:
+                raise PostfachFehler("Anmeldung abgelehnt. Es muss ein App-Passwort sein, "
+                                     "nicht das normale Google-Passwort") from None
+            return self._lesen(im, kennung, bekannt, melde)
+        except (OSError, imaplib.IMAP4.error, UnicodeError):
+            raise PostfachFehler("Verbindung zu Gmail abgebrochen") from None
+        finally:
+            try:
+                im.logout()
+            except (OSError, imaplib.IMAP4.error):
+                pass
+
+    def _lesen(self, im, kennung, bekannt, melde):
+        ordner = None
+        for zeile in im.list()[1]:
+            treffer = re.match(rb'\((.*?)\) (?:"[^"]*"|NIL) (.+)$', zeile or b"")
+            if treffer and rb"\All" in treffer.group(1).split():
+                ordner = treffer.group(2).decode("ascii")
+        if not ordner:
+            raise PostfachFehler("Ordner „Alle Nachrichten“ ist in Gmail für IMAP ausgeblendet")
+        if im.select(ordner, readonly=True)[0] != "OK":
+            raise PostfachFehler("Postfach nicht lesbar")
+        stand = im.response("UIDVALIDITY")[1][0]
+        neu_kennung = f"{self.adresse.lower()}|{stand.decode() if stand else ''}"
+        if neu_kennung != kennung:
+            bekannt = set()
+        anfrage = ANFRAGE.replace('"', '\\"')
+        antwort, daten = im.uid("SEARCH", "X-GM-RAW", f'"{anfrage}"')
+        if antwort != "OK":
+            raise PostfachFehler("Suche im Postfach nicht möglich")
+        uids = [u for u in (int(x) for x in (daten[0] or b"").split()) if u not in bekannt]
+        uids = uids[-HOECHSTENS:]
+        mails = []
+        for i in range(0, len(uids), 20):
+            melde(f"Postfach: {i} von {len(uids)} Mails gelesen")
+            _, teile = im.uid("FETCH", ",".join(map(str, uids[i:i + 20])),
+                              f"(UID INTERNALDATE X-GM-LABELS BODY.PEEK[]<0.{ANFANG}>)")
+            for teil in teile:
+                if not isinstance(teil, tuple):
+                    continue
+                kopf = teil[0]
+                uid = re.search(rb"UID (\d+)", kopf)
+                zeit = imaplib.Internaldate2tuple(kopf)
+                if uid and zeit:
+                    mails.append(lesen(int(uid.group(1)), time.strftime("%Y-%m-%d", zeit),
+                                       rb"\\Sent" in kopf or rb"\Sent" in kopf, teil[1]))
+        return neu_kennung, mails
+
+
+# Abgleich ------------------------------------------------------------------
+def firmenkern(firma: str) -> str:
+    text = re.sub(rf"\b({RECHTSFORM})\b", " ", normal(firma))
+    return " ".join(w for w in text.split() if w not in FUELLWORT)
+
+
+class Beleg:
+    """Eine Bewerbungsmail, vorbereitet für viele Vergleiche."""
+
+    def __init__(self, zeile):
+        self.datum, self.gesendet = zeile["datum"], bool(zeile["gesendet"])
+        self.roh = f"{zeile['betreff']} {zeile['text']}".lower()
+        self.kurz = f" {normal(zeile['betreff'])} "
+        self.text = self.kurz + ("" if self.gesendet else normal(zeile["text"]) + " ")
+        namen = re.sub(r"<[^>]*>", " ", zeile["gegenueber"])
+        # Eigene Mails: Der Empfänger ist die Firma. Der Mailtext nennt auch frühere Arbeitgeber.
+        self.kurz += normal(namen) + " "
+        self.domains = [re.split(r"[-_]", teil) for adresse in
+                        re.findall(r"@([\w.-]+)", zeile["gegenueber"].lower())
+                        for teil in adresse.split(".")[:-1]]
+
+    def firma(self, kern: str) -> bool:
+        worte = kern.split()
+        if not worte or (len(worte) == 1 and worte[0] in ALLERWELT):
+            return False
+        for d in self.domains:
+            if sorted(d) == sorted(worte) or "".join(d) == "".join(worte):
+                return True
+            if "".join(d) == worte[0] and len(worte[0]) >= 4 and worte[0] not in ALLERWELT:
+                return True
+        if len(kern) < 4:
+            return False
+        if f" {kern} " in self.kurz:
+            return True
+        if len(worte) > 1:
+            return f" {kern} " in self.text
+        return bei_firma(kern, self.text)
+
+    def titel(self, titel: str) -> bool:
+        worte = {w for w in normal(re.sub(r"\([^)]*\)", " ", titel)).split()
+                 if len(w) >= 4 and w not in TITELFUELLER}
+        treffer = sum(f" {w} " in self.text or f" {w}in " in self.text for w in worte)
+        return bool(worte) and treffer >= 0.7 * len(worte)
+
+
+def bei_firma(kern: str, text: str) -> bool:
+    """Ein einzelnes Wort zählt im Mailtext nur, wenn es erkennbar als Firma dasteht."""
+    if f" {kern} " not in text:
+        return False
+    return bool(re.search(rf" bei (der |dem )?{re.escape(kern)} | {re.escape(kern)} ({RECHTSFORM}) ", text))
+
+
+def pruefen(stelle, belege: list, heute: datetime) -> tuple:
+    """(Hinweistext, sicher dieselbe Stelle?)"""
+    kern, firma = firmenkern(stelle["firma"]), None
+    ab = (heute - FRISCH).strftime("%Y-%m-%d")
+    for b in belege:  # neueste zuerst
+        tag = f"{b.datum[8:]}.{b.datum[5:7]}.{b.datum[:4]}"
+        if (stelle["quelle"] == "Arbeitsagentur" and len(stelle["quelle_id"]) >= 10
+                and stelle["quelle_id"].lower() in b.roh):
+            return f"Beworben am {tag}", True
+        if b.firma(kern):
+            if b.datum >= ab and b.titel(stelle["titel"]):
+                return f"Beworben am {tag}", True
+            firma = firma or f"Firma: {tag}"
+    return firma or "", False
+
+
+def abgleichen(speicher, gmail, melde=lambda t: None, heute=None) -> tuple:
+    """Neue Mails holen, alle Stellen prüfen. Ergebnis: (Bewerbungsmails, neu erkannte Stellen)."""
+    alt = speicher.merker("postfach")
+    kennung, mails = gmail.neue(alt, speicher.mail_uids(), melde)
+    speicher.mails_anlegen(mails, leeren=kennung != alt)
+    speicher.merken("postfach", kennung)
+    belege = [Beleg(z) for z in speicher.bewerbungsmails()]
+    neu = 0
+    for s in speicher.alle():
+        hinweis, sicher = pruefen(s, belege, heute or datetime.now())
+        if hinweis != s["bewerbung"]:
+            neu += speicher.bewerbung_setzen(s, hinweis, sicher)
+    melde(f"Postfach: {len(belege)} Bewerbungsmails, {neu} Stellen neu als beworben erkannt")
+    return len(belege), neu

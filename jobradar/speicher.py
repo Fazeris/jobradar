@@ -23,6 +23,10 @@ class Speicher:
             # Abgerufene, aber verworfene oder doppelte Anzeigen, damit sie nicht erneut geladen werden
             db.execute("CREATE TABLE IF NOT EXISTS gesehen (quelle TEXT, quelle_id TEXT, "
                        "PRIMARY KEY (quelle, quelle_id))")
+            if "bewerbung" not in [z["name"] for z in db.execute("PRAGMA table_info(stellen)")]:
+                db.execute("ALTER TABLE stellen ADD COLUMN bewerbung TEXT DEFAULT ''")
+            db.execute("CREATE TABLE IF NOT EXISTS mails (uid INTEGER PRIMARY KEY, datum TEXT, "
+                       "gesendet INTEGER, betreff TEXT, gegenueber TEXT, text TEXT, bewerbung INTEGER)")
             db.execute("CREATE TABLE IF NOT EXISTS merker (name TEXT PRIMARY KEY, wert TEXT)")
 
     @contextmanager
@@ -103,6 +107,45 @@ class Speicher:
             raise ValueError(status)
         with self._db() as db:
             db.execute("UPDATE stellen SET status=? WHERE id=?", (status, id_))
+
+    # Postfach -------------------------------------------------------------
+    def mail_uids(self) -> set:
+        with self._db() as db:
+            return {z["uid"] for z in db.execute("SELECT uid FROM mails")}
+
+    def mails_anlegen(self, mails: list, leeren: bool) -> None:
+        with self._db() as db:
+            if leeren:
+                db.execute("DELETE FROM mails")
+            # Von anderen Mails bleibt nur die Nummer, damit sie nicht erneut geladen werden.
+            db.executemany("INSERT OR REPLACE INTO mails VALUES (?,?,?,?,?,?,?)", [
+                (m.uid, m.datum, int(m.gesendet), m.betreff, m.gegenueber, m.text, 1) if m.bewerbung
+                else (m.uid, m.datum, 0, "", "", "", 0) for m in mails])
+
+    def bewerbungsmails(self) -> list:
+        with self._db() as db:
+            return db.execute("SELECT * FROM mails WHERE bewerbung=1 "
+                              "ORDER BY datum DESC, uid DESC").fetchall()
+
+    def postfach_vergessen(self) -> None:
+        with self._db() as db:
+            db.execute("DELETE FROM mails")
+            db.execute("DELETE FROM merker WHERE name='postfach'")
+
+    def alle(self) -> list:
+        with self._db() as db:
+            return db.execute("SELECT * FROM stellen").fetchall()
+
+    def bewerbung_setzen(self, s, hinweis: str, sicher: bool) -> bool:
+        """True, wenn die Stelle dadurch auf „beworben“ wechselt."""
+        # Nur beim ersten Erkennen, sonst würde eine Korrektur von Hand wieder überschrieben.
+        wechsel = (sicher and s["status"] in ("neu", "interessant")
+                   and not s["bewerbung"].startswith("Beworben"))
+        with self._db() as db:
+            db.execute("UPDATE stellen SET bewerbung=? WHERE id=?", (hinweis, s["id"]))
+            if wechsel:
+                db.execute("UPDATE stellen SET status='beworben' WHERE id=?", (s["id"],))
+        return wechsel
 
     def merker(self, name: str, standard: str = "") -> str:
         with self._db() as db:

@@ -10,6 +10,7 @@ from . import autostart, scan
 from .bewertung import Ki, KiFehler
 from .einstellungen import (MODELLE, SCHLUESSEL, Einstellungen, datenordner, schluessel_lesen,
                             schluessel_setzen)
+from .postfach import Gmail, PostfachFehler, abgleichen
 from .profil import pdf_text, vorschlag
 from .speicher import STATUS, Speicher
 
@@ -88,9 +89,9 @@ class App:
         teile = ttk.PanedWindow(f, orient="vertical")
         teile.pack(fill="both", expand=True)
         rahmen = ttk.Frame(teile)
-        spalten = (("note", "Note", 50), ("titel", "Stelle", 330), ("firma", "Firma", 220),
-                   ("ort", "Ort", 150), ("quelle", "Quelle", 110), ("datum", "Datum", 95),
-                   ("status", "Status", 90))
+        spalten = (("note", "Note", 50), ("titel", "Stelle", 280), ("firma", "Firma", 180),
+                   ("ort", "Ort", 120), ("quelle", "Quelle", 110), ("datum", "Datum", 95),
+                   ("status", "Status", 90), ("bewerbung", "Bewerbung", 160))
         self.tabelle = ttk.Treeview(rahmen, columns=[s[0] for s in spalten], show="headings",
                                     selectmode="browse")
         for name, titel, breite in spalten:
@@ -192,9 +193,32 @@ class App:
         f = self._reiter("Zugänge")
         ttk.Label(f, text="Schlüssel liegen in der Windows-Anmeldeinformationsverwaltung, "
                           "nicht in einer Datei.").pack(anchor="w", pady=(0, 10))
+        self.v_schluessel = {}
+        post = ttk.LabelFrame(f, text="Gmail: schon beworben?", padding=10)
+        post.pack(fill="x", pady=(0, 12))
+        ttk.Label(post, text="Jobradar sucht in deinen Mails nach Bewerbungen und markiert die Stellen. "
+                             "Es liest nur, und nichts davon verlässt den PC.").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        self.v_mail = tk.StringVar(value=self.e.mail_adresse)
+        self.v_schluessel["gmail"] = tk.StringVar(value=schluessel_lesen("gmail"))
+        ttk.Label(post, text="Gmail-Adresse").grid(row=1, column=0, sticky="w", pady=4, padx=(0, 16))
+        ttk.Entry(post, textvariable=self.v_mail, width=40).grid(row=1, column=1, sticky="w")
+        ttk.Label(post, text="App-Passwort").grid(row=2, column=0, sticky="w", pady=4, padx=(0, 16))
+        ttk.Entry(post, textvariable=self.v_schluessel["gmail"], show="•", width=40).grid(
+            row=2, column=1, sticky="w")
+        reihe = ttk.Frame(post)
+        reihe.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Button(reihe, text="App-Passwort holen", command=lambda: webbrowser.open(
+            "https://myaccount.google.com/apppasswords")).pack(side="left")
+        self.knopf_post = ttk.Button(reihe, text="Speichern und Postfach prüfen",
+                                     command=self.postfach_starten)
+        self.knopf_post.pack(side="left", padx=6)
+        self.post_stand = ttk.Label(reihe)
+        self.post_stand.pack(side="left", padx=6)
+
+        ttk.Label(f, text="Freiwillig, die Suche läuft auch ohne:").pack(anchor="w")
         gitter = ttk.Frame(f)
         gitter.pack(fill="x")
-        self.v_schluessel = {}
         for zeile, (name, text) in enumerate(zip(SCHLUESSEL, (
                 "Adzuna App-ID", "Adzuna App-Key", "Claude-API-Schlüssel"))):
             var = self.v_schluessel[name] = tk.StringVar(value=schluessel_lesen(name))
@@ -258,13 +282,13 @@ class App:
             fuellen(feld, "\n".join(dict.fromkeys([*zeilen(feld), *neu])))
         self.melden("Vorschläge eingetragen, bitte prüfen und speichern")
 
-    def speichern(self):
+    def speichern(self) -> bool:
         e = self.e
         try:
             zahlen = [v.get() for v in (self.v_umkreis, self.v_note, self.v_intervall, self.v_limit)]
         except tk.TclError:
             messagebox.showerror("Jobradar", "Umkreis, Note, Stunden und Anzahl müssen Zahlen sein.")
-            return
+            return False
         e.umkreis, e.mindestnote = max(0, zahlen[0]), max(0, min(100, zahlen[1]))
         e.intervall_stunden, e.ki_limit = max(1, zahlen[2]), max(1, zahlen[3])
         e.suchbegriffe, e.kenntnisse = zeilen(self.f_begriffe), zeilen(self.f_kenntnisse)
@@ -273,8 +297,11 @@ class App:
         e.arbeitszeit = [k for k, _ in ZEITEN if self.v_zeiten[k].get()]
         e.ausschluss, e.wuensche = zeilen(self.f_ausschluss), self.f_wuensche.get("1.0", "end").strip()
         e.ki_aktiv, e.ki_modell = self.v_ki.get(), self.v_modell.get()
+        e.mail_adresse = self.v_mail.get().strip()
         try:
             e.speichern(self.ordner)
+            if not e.mail_adresse or not self.v_schluessel["gmail"].get().strip():
+                self.speicher.postfach_vergessen()
             for name, var in self.v_schluessel.items():
                 if var.get().strip() != schluessel_lesen(name):
                     schluessel_setzen(name, var.get().strip())
@@ -282,9 +309,47 @@ class App:
                 autostart.setzen(self.v_autostart.get())
         except Exception as f:
             messagebox.showerror("Jobradar", f"Nicht vollständig gespeichert: {f}")
-            return
+            return False
         self.melden("Gespeichert")
         self.auffrischen()
+        return True
+
+    def postfach_starten(self):
+        if self.laeuft:
+            self.post_stand.configure(text="Gerade läuft eine Suche, bitte danach noch einmal.")
+            return
+        passwort = self.v_schluessel["gmail"].get().strip()
+        if not self.v_mail.get().strip() or not passwort:
+            self.post_stand.configure(text="Bitte Adresse und App-Passwort eintragen.")
+            return
+        if not self.speichern():
+            return
+        self._beschaeftigt(True)
+        self.post_stand.configure(text="Postfach wird gelesen, beim ersten Mal ein paar Minuten")
+        threading.Thread(target=self._postfach, daemon=True,
+                         args=(Gmail(self.e.mail_adresse, passwort),)).start()
+
+    def _postfach(self, gmail):
+        try:
+            mails, neu = abgleichen(self.speicher, gmail,
+                                    lambda t: self.post.put(lambda: self.melden(t)))
+            text = f"Verbunden: {mails} Bewerbungsmails, {neu} Stellen neu als beworben erkannt"
+        except PostfachFehler as f:
+            text = str(f)
+        except Exception as f:
+            text = f"Fehler: {type(f).__name__}: {f}"
+        self.post.put(lambda: self._postfach_fertig(text))
+
+    def _postfach_fertig(self, text):
+        self._beschaeftigt(False)
+        self.auffrischen()
+        self.post_stand.configure(text=text)
+        self.melden(f"Postfach: {text}")
+
+    def _beschaeftigt(self, an: bool):
+        self.laeuft = an
+        for knopf in (self.knopf, self.knopf_post):
+            knopf.configure(state="disabled" if an else "normal")
 
     def scan_starten(self):
         if self.laeuft:
@@ -293,8 +358,7 @@ class App:
             self.buch.select(1)
             self.melden("Zuerst Suchbegriffe eintragen und speichern")
             return
-        self.laeuft = True
-        self.knopf.configure(state="disabled")
+        self._beschaeftigt(True)
         # Kopie, damit Änderungen in der Oberfläche den laufenden Scan nicht treffen
         threading.Thread(target=self._scan, args=(Einstellungen(**vars(self.e)),), daemon=True).start()
 
@@ -308,8 +372,7 @@ class App:
             self.post.put(lambda: self._scan_fertig(scan.Ergebnis(fehler=[text])))
 
     def _scan_fertig(self, erg):
-        self.laeuft = False
-        self.knopf.configure(state="normal")
+        self._beschaeftigt(False)
         for f in erg.fehler:
             self.melden(f)
         self.melden(f"Fertig: {erg.neu} neue Stellen, {len(erg.melden)} ab Mindestnote")
@@ -331,6 +394,10 @@ class App:
         if s:
             zusatz = " · ".join(t for t in (s["firma"], s["ort"], "Remote" if s["remote"] else "",
                                             s["gehalt"], s["quelle"]) if t)
+            if s["bewerbung"].startswith("Firma"):
+                zusatz += f"\nBei dieser Firma schon beworben, Mail vom {s['bewerbung'][7:]}"
+            elif s["bewerbung"]:
+                zusatz += f"\n{s['bewerbung']} (laut Postfach)"
             text = (f"{s['titel']}\n{zusatz}\n\nNote {s['note']}: {s['grund']}\n\n"
                     f"{s['beschreibung'] or 'Keine Beschreibung geladen, bitte Anzeige öffnen.'}")
         self.detail.configure(state="normal")
@@ -356,7 +423,7 @@ class App:
                                      self.e.mindestnote if self.nur_passend.get() else 0):
             self.tabelle.insert("", "end", iid=str(s["id"]), values=[
                 s["note"], s["titel"], s["firma"], s["ort"] or ("Remote" if s["remote"] else ""),
-                s["quelle"], s["datum"], s["status"]])
+                s["quelle"], s["datum"], s["status"], s["bewerbung"]])
         if gewaehlt and self.tabelle.exists(gewaehlt[0]):
             self.tabelle.selection_set(gewaehlt[0])
         else:

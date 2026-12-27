@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from .bewertung import Ki, KiFehler, ausgeschlossen, stichwortnote
 from .einstellungen import schluessel_lesen
+from .postfach import Gmail, PostfachFehler, abgleichen
 from .quellen import (Adzuna, Arbeitnow, Arbeitsagentur, Jobicy, Oberfrankenjobs, QuellenFehler,
                       Remotely, Remotive, ortslage)
 
@@ -108,7 +109,8 @@ def _zentrum(e, speicher, quellen):
     return tuple(float(x) for x in speicher.merker(name).split(","))
 
 
-def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None) -> Ergebnis:
+def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None,
+            gmail=None) -> Ergebnis:
     jetzt, erg = datetime.now(), Ergebnis()
     if speicher.merker("suchkennung") != e.suchkennung():
         speicher.neue_suche(e.suchkennung())
@@ -143,6 +145,15 @@ def scannen(e, speicher, melde=lambda text: None, quellen=None, ki=None) -> Erge
             if lieferung.vollstaendig:
                 speicher.merken(f"erfolg:{name}", jetzt.isoformat())
             melde(f"{name}: {lieferung.treffer} Treffer, {neu} neu")
+
+    # Vor der KI und der Meldung: Für erledigte Stellen braucht es beides nicht mehr.
+    if gmail is None and e.mail_adresse and schluessel_lesen("gmail"):
+        gmail = Gmail(e.mail_adresse, schluessel_lesen("gmail"))
+    if gmail:
+        try:
+            abgleichen(speicher, gmail, melde)
+        except PostfachFehler as f:
+            erg.fehler.append(f"Postfach: {f}")
 
     if e.ki_aktiv and ki is None:
         schluessel = schluessel_lesen("anthropic")

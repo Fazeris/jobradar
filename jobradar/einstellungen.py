@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 DIENST = "Jobradar"
-SCHLUESSEL = ("adzuna_id", "adzuna_key", "anthropic")
+SCHLUESSEL = ("adzuna_id", "adzuna_key", "anthropic", "gmail")
 MODELLE = ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5")
 
 
@@ -38,6 +38,7 @@ class Einstellungen:
     ki_aktiv: bool = False
     ki_modell: str = MODELLE[0]
     ki_limit: int = 25
+    mail_adresse: str = ""
 
     @classmethod
     def laden(cls, ordner: Path) -> "Einstellungen":

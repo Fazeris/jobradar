@@ -19,6 +19,9 @@ We Work Remotely ist bewusst nicht dabei, die Bedingungen schließen Jobsuch-Die
 
 Beim Schließen läuft das Programm neben der Uhr weiter. Bei ausgeschaltetem PC wird nicht gesucht, verpasste Suchen werden nachgeholt.
 
+## Schon beworben?
+Unter „Zugänge“ Gmail-Adresse und ein [App-Passwort](https://myaccount.google.com/apppasswords) eintragen (setzt die Zwei-Faktor-Anmeldung voraus). Jobradar liest per IMAP nur lesend Bewerbungsmails der letzten zwölf Monate und erkennt Stellen über die Referenznummer der Arbeitsagentur oder über Firma und Titel. Auszüge dieser Mails liegen nur in der lokalen Datenbank.
+
 ## Daten
 Alles liegt in `%LOCALAPPDATA%\Jobradar`, Schlüssel in der Windows-Anmeldeinformationsverwaltung. Suchbegriffe und Ort gehen an die Portale. Profiltext und Anzeige gehen nur bei eingeschalteter KI-Bewertung an Anthropic. Lebensläufe und Schlüssel gehören nicht in dieses Repo.
 
