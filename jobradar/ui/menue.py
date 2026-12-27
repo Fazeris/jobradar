@@ -24,6 +24,7 @@ def stellenmenue(fenster, ids: list) -> RoundMenu:
 
     if not mehrere:
         dazu(m, FluentIcon.LINK, "Im Browser öffnen", lambda: fenster.anzeige(s["id"]), "Ctrl+B", bool(s["url"]))
+        dazu(m, FluentIcon.UPDATE, "Noch online? Mailadresse suchen", lambda: fenster.neu_pruefen(s["id"]))
         m.addSeparator()
     if s["mappe"] and not mehrere:
         dazu(m, FluentIcon.DOCUMENT, "Mappe ansehen", lambda: fenster.mappe_zeigen(s["id"]))

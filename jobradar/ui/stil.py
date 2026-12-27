@@ -13,6 +13,7 @@ from .start import logo  # noqa: F401
 AKZENT = "#D9480F"
 STATUS = {"neu": "Neu", "interessant": "Vorgemerkt", "beworben": "Beworben", "antwort": "Im Gespräch",
           "absage": "Absage", "ausgeblendet": "Verworfen"}
+OFFLINE = "Nicht mehr online"
 STATUSFARBE = {"neu": "#6B7280", "interessant": "#B7791F", "beworben": "#2563EB", "antwort": "#15803D",
                "absage": "#B91C1C", "ausgeblendet": "#6B7280"}
 STATUSBILD = {"neu": FluentIcon.TAG, "interessant": FluentIcon.HEART, "beworben": FluentIcon.SEND,

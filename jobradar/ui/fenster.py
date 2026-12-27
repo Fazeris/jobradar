@@ -15,7 +15,7 @@ from .mappen import Mappen
 from .postfach import Postfach
 from .start import programm
 from .stellen import Stellen
-from .stil import AKZENT, STATUS, adresse_oeffnen, hinweis, logo
+from .stil import AKZENT, OFFLINE, STATUS, adresse_oeffnen, hinweis, logo
 from .uebersicht import Uebersicht
 
 __all__ = ["Fenster", "programm"]
@@ -60,6 +60,7 @@ class Fenster(FluentWindow):
         k = self.kern
         k.gesucht.connect(self._gesucht)
         k.gebaut.connect(self._gebaut)
+        k.verschwunden.connect(self._verschwunden)
         k.baufehler.connect(lambda _, t: self.hinweis("Mappe nicht gebaut", t, "error"))
         k.eingestellt.connect(self._aussehen)
         k.meldung.connect(self._stand)
@@ -95,7 +96,7 @@ class Fenster(FluentWindow):
     def ruht(self) -> bool:
         """Nichts offen und nichts läuft, dann darf ein Update neu starten."""
         k = self.kern
-        return not self.isVisible() and not k.laeuft and not k.baut and not k._sichern.isActive()
+        return not self.isVisible() and not k.laeuft and not k.baut and not k.prueft and not k._sichern.isActive()
 
     def closeEvent(self, ev):
         self.seiten["stellen"].detail._notiz_sichern()
@@ -159,6 +160,8 @@ class Fenster(FluentWindow):
     def _zeitplan(self):
         if self.kern.faellig():
             self.kern.suchen()
+        elif self.kern.pruefung_faellig():
+            self.kern.nachpruefen()
 
     def suchen(self):
         if self.kern.laeuft:
@@ -183,6 +186,27 @@ class Fenster(FluentWindow):
         elif self.isActiveWindow():
             self.hinweis("Suche fertig", f"{erg.neu} neue Stellen, keine ab Note {self.kern.e.mindestnote}.", "info")
 
+    def _verschwunden(self, stellen):
+        n = len(stellen)
+        titel = "Vorgemerkte Stelle ist nicht mehr online" if n == 1 else f"{n} vorgemerkte Stellen sind nicht mehr online"
+        inhalt = "\n".join(f"{s['titel'][:50]}, {s['firma'][:30]}" for s in stellen[:3])
+        if self.isActiveWindow():
+            k = PushButton("Ansehen")
+            k.clicked.connect(lambda: self.stellen_mit("weg"))
+            self.hinweis(titel, inhalt, "warning", 12000, k)
+        else:
+            self.symbol.showMessage(titel, inhalt, logo())
+
+    def neu_pruefen(self, id_):
+        self.hinweis("Wird geprüft", "Anzeige und Mailadresse, dauert bis zu einer Minute.", "info")
+
+        def fertig(s, _):
+            mail = self.kern.kontakt(s)
+            self.hinweis("Nicht mehr online" if s["weg"] else "Geprüft",
+                         f"{s['titel'][:50]}\n" + (f"{mail}, {self.kern.fundort(s)}" if mail else "Keine Mailadresse gefunden"),
+                         "warning" if s["weg"] else "success", 6000)
+        self.kern.pruefe(id_, fertig)
+
     def postfach_pruefen(self):
         if not self.kern.gmail_bereit():
             return self.einstellung("konten")
@@ -196,7 +220,7 @@ class Fenster(FluentWindow):
     def stellen_mit(self, status):
         s = self.seiten["stellen"]
         s.suche.clear()
-        s.w_status.setCurrentText(STATUS[status])
+        s.w_status.setCurrentText({**STATUS, "weg": OFFLINE}[status])
         self.gehe("stellen")
 
     def stellen_suchen(self, inhalt):

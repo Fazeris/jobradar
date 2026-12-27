@@ -1,12 +1,12 @@
 """Seite „Mappen“: PDF ansehen, Fassungen vergleichen, Text ändern, verschicken."""
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QByteArray, QMimeData, QPointF, Qt, QUrl
+from PySide6.QtCore import QBuffer, QByteArray, QFile, QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication, QPalette
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import QFileDialog, QSplitter, QStackedWidget, QWidget
-from qfluentwidgets import (Action, CaptionLabel, FlowLayout, FluentIcon, PrimaryPushButton, PushButton,
+from qfluentwidgets import (Action, CaptionLabel, ComboBox, FlowLayout, FluentIcon, PrimaryPushButton, PushButton,
                             RoundMenu, ScrollArea, SegmentedWidget, SmoothScrollBar, StrongBodyLabel, TransparentToolButton,
                             isDarkTheme, qconfig)
 
@@ -14,8 +14,8 @@ from .. import baukasten, mappe
 from .bauen import DESIGN, FARBE, SCHRIFT, feld
 from .schreiben import Schreibfeld
 from .seite import Seite
-from .stil import (Auswahl, Leer, Note, Teileliste, datei_oeffnen, karte, leeren, spalte, teile_eintraege, text, wahlfeld,
-                   zeile)
+from .stil import (OFFLINE, STATUS, STATUSFARBE, Auswahl, Leer, Note, Schild, Teileliste, datei_oeffnen, karte, leeren, spalte,
+                   teile_eintraege, text, wahlfeld, zeile, zeitpunkt)
 
 
 class PdfAnsicht(QPdfView):
@@ -76,6 +76,17 @@ class PdfAnsicht(QPdfView):
         self.seite.dateimenue().exec(ev.globalPos())
 
 
+FILTER = ("Offene Mappen", "Beworben", "Nicht mehr online", "Alle Mappen")
+
+
+def _passt(s, art: str) -> bool:
+    if art == FILTER[0]:
+        return s["status"] in ("neu", "interessant") and not s["weg"]
+    if art == FILTER[1]:
+        return s["status"] in ("beworben", "antwort", "absage")
+    return art == FILTER[3] or bool(s["weg"]) and s["status"] in ("neu", "interessant")
+
+
 class Mappen(Seite):
     def __init__(self, fenster):
         super().__init__(fenster, "mappen")
@@ -83,6 +94,15 @@ class Mappen(Seite):
         self.wahl = Auswahl()
         self.wahl.setMinimumWidth(260)
         self.wahl.currentIndexChanged.connect(self._gewechselt)
+        self.filter = ComboBox()
+        for f in FILTER:
+            self.filter.addItem(f, userData=f)
+        self.filter.setFixedWidth(190)
+        self.filter.currentIndexChanged.connect(lambda _: self.auffrischen())
+        self.schild, self.anzeige, self.empfaenger = Schild(), Schild(), text("", CaptionLabel, still=True)
+        self.pruefen = PushButton(FluentIcon.UPDATE, "Prüfen")
+        self.pruefen.setToolTip("Ist die Anzeige noch online? Sucht auch die Mailadresse.")
+        self.pruefen.clicked.connect(lambda: fenster.neu_pruefen(self.id))
         self.fassungen = SegmentedWidget()
         for n in range(3):
             self.fassungen.addItem(str(n), f"Fassung {n + 1}")
@@ -158,11 +178,18 @@ class Mappen(Seite):
         teiler.setChildrenCollapsible(False)
         teiler.setStyleSheet("QSplitter::handle{background:transparent;}")
         voll = QWidget()
-        voll.setLayout(spalte(zeile((self.wahl, 1), self.fassungen, self.senden, mehr, abstand=10), 4, (teiler, 1)))
+        voll.setLayout(spalte(zeile(self.fassungen, None, self.schild, self.anzeige, self.empfaenger, self.pruefen, abstand=8), 4,
+                              (teiler, 1)))
+        self.keine = Leer(FluentIcon.DOCUMENT, "Hier ist gerade keine Mappe", "Oben eine andere Auswahl treffen.")
+        self.mitte = QStackedWidget()
+        self.mitte.addWidget(voll)
+        self.mitte.addWidget(self.keine)
+        alles = QWidget()
+        alles.setLayout(spalte(zeile(self.filter, (self.wahl, 1), self.senden, mehr, abstand=10), 4, (self.mitte, 1)))
         k = PrimaryPushButton("Stellen ansehen")
         k.clicked.connect(lambda: fenster.gehe("stellen"))
         self.haupt = QStackedWidget()
-        self.haupt.addWidget(voll)
+        self.haupt.addWidget(alles)
         self.haupt.addWidget(Leer(FluentIcon.DOCUMENT, "Noch keine Mappe", "Bei einer Stelle auf „Mappe bauen“ klicken. Es "
                                   "entstehen drei Fassungen, die beste ist vorausgewählt.", k))
         self.setLayout(spalte(self.haupt, rand=(24, 20, 24, 20)))
@@ -211,10 +238,26 @@ class Mappen(Seite):
         self.neu()
 
     def auffrischen(self):
+        self.kern.mappen_abgleichen()
         stellen = [s for s in self.kern.speicher.alle() if s["mappe"] and (Path(s["mappe"]) / "vergleich.json").exists()]
         stellen.sort(key=lambda s: (Path(s["mappe"]) / "vergleich.json").stat().st_mtime, reverse=True)
         self.haupt.setCurrentIndex(0 if stellen else 1)
         if not stellen:
+            self.id, self.erg = 0, None
+            return
+        if self.wunsch and not any(s["id"] == self.wunsch and _passt(s, self.filter.currentData()) for s in stellen):
+            self.filter.blockSignals(True)
+            self.filter.setCurrentIndex(3)
+            self.filter.blockSignals(False)
+        for n, art in enumerate(FILTER):
+            self.filter.setItemText(n, f"{art} ({sum(_passt(s, art) for s in stellen)})")
+        stellen = [s for s in stellen if _passt(s, self.filter.currentData())]
+        self.mitte.setCurrentIndex(0 if stellen else 1)
+        self.senden.setEnabled(bool(stellen))
+        if not stellen:
+            self.wahl.blockSignals(True)
+            self.wahl.clear()
+            self.wahl.blockSignals(False)
             self.id, self.erg = 0, None
             return
         ids = [s["id"] for s in stellen]
@@ -229,10 +272,23 @@ class Mappen(Seite):
         self.wahl.blockSignals(False)
         if neu:
             self._laden(ziel)
+        self._stand()
+
+    def _stand(self):
+        """Status der Stelle, Anzeige und Empfänger zur gezeigten Mappe"""
+        s = self.kern.speicher.eine(self.id)
+        self.schild.setzen(STATUS[s["status"]], STATUSFARBE[s["status"]])
+        self.anzeige.setzen(*((OFFLINE, "#B91C1C") if s["weg"] else ("Online", "#15803D") if s["geprueft"] and s["online"] else ("", "#6B7280")))
+        self.anzeige.setToolTip(f"Zuletzt geprüft {zeitpunkt(s['geprueft'])}" if s["geprueft"] else "")
+        mail = self.kern.kontakt(s)
+        self.empfaenger.setText(mail or ("Keine Mailadresse gefunden" if s["mail_quelle"] else "Mailadresse noch nicht gesucht"))
+        self.empfaenger.setToolTip(self.kern.fundort(s))
+        self.senden.setText("Nochmal senden" if s["status"] in ("beworben", "antwort", "absage") else "Bewerben")
 
     def _gewechselt(self, n):
         if n >= 0 and self.wahl.itemData(n) != self.id:
             self._laden(self.wahl.itemData(n))
+            self._stand()
 
     def _laden(self, id_):
         s = self.kern.speicher.eine(id_)
@@ -304,7 +360,9 @@ class Mappen(Seite):
         punkt("Ohne Beleg im Lebenslauf", ", ".join(self.erg.get("ohne_beleg") or []))
         punkt("Fehlt laut Anzeige", *(self.erg.get("fehlend") or []))
         punkt("Hinweise", *(self.erg.get("hinweise") or []))
-        punkt("Bewerbungsweg", self.erg.get("bewerbungsweg"))
+        s = self.kern.speicher.eine(self.id)
+        mail = self.kern.kontakt(s)
+        punkt("Bewerbungsweg", f"Per Mail an {mail} ({self.kern.fundort(s)})" if mail else self.erg.get("bewerbungsweg"))
 
     def _seite(self):
         gesamt = self.pdf.dokument.pageCount()
@@ -350,6 +408,18 @@ class Mappen(Seite):
             self.fenster.hinweis("Nicht übernommen", str(f), "error")
         self.kern.im_hintergrund(arbeit, fertig, fehler)
 
+    def _loeschen(self):
+        """In den Papierkorb, die Stelle bleibt."""
+        ordner, id_ = self.erg["ordner"], self.id
+        self.pdf.dokument.close()
+        if not QFile.moveToTrash(ordner):
+            self.pdf.laden(self.pfad())
+            return self.fenster.hinweis("Nicht gelöscht", "Der Ordner ist noch in einem anderen Programm geöffnet.", "error")
+        self.kern.speicher.mappe_setzen(id_, "")
+        self.kern.speicher.eintragen(id_, "Mappe gelöscht")
+        self.kern.geaendert.emit()
+        self.fenster.hinweis("Mappe gelöscht", "Liegt im Papierkorb. Die Stelle bleibt in der Liste.")
+
     def dateimenue(self) -> RoundMenu:
         m = RoundMenu(parent=self)
         if not self.erg:
@@ -376,7 +446,8 @@ class Mappen(Seite):
                 (FluentIcon.FOLDER, "Ordner öffnen", lambda: datei_oeffnen(pfad.parent)),
                 (FluentIcon.COPY, "PDF kopieren", kopie), (FluentIcon.SAVE_AS, "Speichern unter", speichern),
                 (FluentIcon.TAG, "Zur Stelle", lambda: self.fenster.stelle_zeigen(self.id)),
-                (FluentIcon.SYNC, "Neu bauen", lambda: self.fenster.mappe_bauen([self.id]))):
+                (FluentIcon.SYNC, "Neu bauen", lambda: self.fenster.mappe_bauen([self.id])),
+                (FluentIcon.DELETE, "Mappe löschen", self._loeschen)):
             m.addAction(Action(bild, titel, triggered=lambda *_, t=tun: t()))
         return m
 

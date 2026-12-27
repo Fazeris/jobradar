@@ -20,10 +20,17 @@ class VersandFehler(Exception):
     pass
 
 
+def adressen(text: str) -> list:
+    """Alle Mailadressen, auch in der Schreibweise „name (at) firma (punkt) de“."""
+    text = re.sub(r"\s*[(\[{]\s*(?:at|ät)\s*[)\]}]\s*", "@", text or "", flags=re.I)
+    text = re.sub(r"\\u003[ce]", " ", text, flags=re.I)  # Zeichen aus eingebettetem JSON
+    text = re.sub(r"(?<=\w)\s*[(\[{]\s*(?:dot|punkt)\s*[)\]}]\s*(?=\w)", ".", text, flags=re.I)
+    return [m for m in dict.fromkeys(MAIL.findall(text)) if not re.search(r"\.(?:png|jpe?g|gif|svg|webp|js|css)$", m, re.I)]
+
+
 def adresse_finden(text: str) -> str:
     """Bewerbungsadresse aus der Anzeige, die passendste zuerst."""
-    text = re.sub(r"\s*(?:\(at\)|\[at\])\s*", "@", text or "", flags=re.I)
-    funde = [m for m in dict.fromkeys(MAIL.findall(text)) if not UNGEEIGNET.search(m)]
+    funde = [m for m in adressen(text) if not UNGEEIGNET.search(m)]
     return next((m for m in funde if GEEIGNET.search(m)), funde[0] if funde else "")
 
 

@@ -16,8 +16,8 @@ from ..bewertung import BEHOERDE
 from ..ki import JE_MAPPE
 from ..modell import normal
 from .menue import stellenmenue
-from .stil import (STATUS, STATUSBILD, STATUSFARBE, Leer, Note, Schild, karte, leise, marke, ring, schrift, spalte, text,
-                   textfarbe, vor, zeile, zeitpunkt)
+from .stil import (OFFLINE, STATUS, STATUSBILD, STATUSFARBE, Leer, Note, Schild, karte, leise, marke, ring, schrift, spalte, text,
+                   tag, textfarbe, vor, zeile, zeitpunkt)
 
 ZEILE = Qt.UserRole + 1
 
@@ -87,7 +87,7 @@ class Zeichner(QStyledItemDelegate):
         p.setPen(leise())
         p.drawText(QRectF(links, r.top() + 29, breite, 18), Qt.AlignVCenter, QFontMetrics(f).elidedText(
             " · ".join(t for t in (z["firma"], z["ort"]) if t), Qt.ElideRight, int(breite)))
-        marken = []
+        marken = [(OFFLINE, "#B91C1C")] if z["weg"] else []
         if z["status"] != "neu":
             marken.append((STATUS[z["status"]], STATUSFARBE[z["status"]]))
         if z["mappe"]:
@@ -196,7 +196,7 @@ class Stellen(QWidget):
         self.suche.textChanged.connect(lambda _: self.warten.start())
         self.zaehler = text("", CaptionLabel, still=True)
         self.w_status, self.w_sortierung = ComboBox(), ComboBox()
-        self.w_status.addItems(["Alle", *STATUS.values()])
+        self.w_status.addItems(["Alle", *STATUS.values(), OFFLINE])
         self.w_sortierung.addItems(ansicht.SORTIERUNG)
         self.w_sortierung.setCurrentText(self.kern.e.sortierung)
         self.w_status.currentTextChanged.connect(lambda _: self.auffrischen())
@@ -257,7 +257,7 @@ class Stellen(QWidget):
 
     def auffrischen(self):
         e, heute = self.kern.e, date.today()
-        status = {v: k for k, v in STATUS.items()}.get(self.w_status.currentText(), "")
+        status = {OFFLINE: "weg", **{v: k for k, v in STATUS.items()}}.get(self.w_status.currentText(), "")
         an = {k for k, b in self.filter.items() if b.isChecked()}
         if e.mindestnote_anzeigen != ("Passend" in an):
             e.mindestnote_anzeigen = "Passend" in an
@@ -309,7 +309,8 @@ class Stellen(QWidget):
             for b in self.filter.values():
                 b.setChecked(False)
             s = self.kern.speicher.eine(id_)
-            self.w_status.setCurrentText(STATUS["ausgeblendet"] if s and s["status"] == "ausgeblendet" else "Alle")
+            self.w_status.setCurrentText(STATUS["ausgeblendet"] if s and s["status"] == "ausgeblendet"
+                                         else OFFLINE if s and s["weg"] else "Alle")
             for w in (self.suche, self.w_status, *self.filter.values()):
                 w.blockSignals(False)
             self.auffrischen()
@@ -405,7 +406,10 @@ class Detail(QStackedWidget):
                                                  s["quelle"], vor(s["datum"] or s["gefunden"])) if t))
         self.schild.setzen(STATUS[s["status"]], STATUSFARBE[s["status"]])
         h = s["bewerbung"]
-        self.hinweis.setText(f"Bei dieser Firma schon beworben, Mail vom {h[7:]}" if h.startswith("Firma") else h)
+        h = f"Bei dieser Firma schon beworben, Mail vom {h[7:]}" if h.startswith("Firma") else h
+        if s["weg"]:
+            h = f"Die Anzeige ist nicht mehr online, bemerkt am {tag(s['weg'])}." + (f"\n{h}" if h else "")
+        self.hinweis.setText(h)
         self.hinweis.setVisible(bool(h))
         self.k_mappe.setText("Mappe ansehen" if s["mappe"] else "Mappe bauen")
         self.k_mappe.setIcon(FluentIcon.DOCUMENT if s["mappe"] else FluentIcon.ADD_TO)
@@ -457,7 +461,9 @@ class Detail(QStackedWidget):
         return ("<h3>Warum diese Note</h3>" + "".join(f"<p>• {html.escape(p)}</p>" for p in punkte) +
                 "<h3>Deine Kenntnisse in der Anzeige</h3><p>" + (html.escape(", ".join(treffer)) or "Keine wörtlich genannt") +
                 "</p><h3>Bewerbungsweg</h3><p>" +
-                (f"Per Mail an {html.escape(kontakt)}" if kontakt else "Keine Mailadresse in der Anzeige, bitte dort nachsehen")
+                html.escape(f"Per Mail an {kontakt} ({self.kern.fundort(self.s)})" if kontakt else
+                            "Keine Mailadresse gefunden, auch nicht auf der Firmenseite. Vermutlich nur über das Bewerbungsportal."
+                            if self.s["mail_quelle"] else "Noch keine Mailadresse gesucht. Passiert beim Bauen der Mappe oder per Rechtsklick.")
                 + "</p>")
 
     def _verlauf(self) -> str:

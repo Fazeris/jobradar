@@ -4,11 +4,12 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtWidgets import QSizePolicy
+from shiboken6 import isValid
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon, IndeterminateProgressBar, LineEdit, MessageBoxBase,
                             PlainTextEdit, PushButton, SubtitleLabel)
 
 from ..modell import kurztitel
-from .. import mappe, versand
+from .. import mappe, pruefen, versand
 from ..einstellungen import schluessel_lesen
 from .stil import datei_oeffnen, tag, text, zeile
 
@@ -18,9 +19,10 @@ class Versand(MessageBoxBase):
         super().__init__(fenster)
         self.fenster, self.kern, self.s, self.nachfassen = fenster, fenster.kern, s, nachfassen
         e = self.kern.e
+        self.sucht = False
         self.erg = mappe.laden(s["mappe"]) if s["mappe"] else None
         self.an, self.betreff, self.text = LineEdit(), LineEdit(), PlainTextEdit()
-        self.an.setPlaceholderText("Adresse aus der Anzeige")
+        self.an.setPlaceholderText("Mailadresse der Firma")
         self.an.setText(self.kern.kontakt(s))
         self.text.setMinimumHeight(230)
         self.fassung = ComboBox()
@@ -61,9 +63,31 @@ class Versand(MessageBoxBase):
         self.bereit = self.kern.gmail_bereit()
         self.senden.setEnabled(self.bereit)
         self.entwurf.setEnabled(self.bereit)
+        self.an.textChanged.connect(lambda _: self._fuellen())
         self._fuellen()
+        if not nachfassen and not (self.an.text() and pruefen.frisch(s, 1)):
+            self._pruefen()
         if not e.mail_adresse and not e.mail:
             self.programm.setEnabled(False)
+
+    def _pruefen(self):
+        """Beim Öffnen: Anzeige noch da, und falls die Adresse fehlt, danach suchen."""
+        self.sucht = True
+        self._fuellen()
+
+        def fertig(s, _):
+            if not isValid(self):
+                return
+            self.s, self.sucht = s, False
+            if not self.an.text():
+                self.an.setText(self.kern.kontakt(s))
+            self._fuellen()
+
+        def fehler(_):
+            if isValid(self):
+                self.sucht = False
+                self._fuellen()
+        self.kern.pruefe(self.s["id"], fertig, fehler=fehler)
 
     def anhang(self):
         n = self.fassung.currentData()
@@ -90,9 +114,15 @@ class Versand(MessageBoxBase):
         warnung = []
         if not self.bereit:
             warnung.append("Für „Jetzt senden“ zuerst unter Einstellungen, Konten Gmail verbinden.")
-        if not self.an.text():
-            warnung.append("In der Anzeige steht keine Mailadresse. Viele Firmen nehmen Bewerbungen nur über ihr Portal an, "
-                           "bitte dort nachsehen.")
+        if s["weg"]:
+            warnung.append(f"Die Anzeige ist nicht mehr online (seit {tag(s['weg'])}). Die Stelle ist vermutlich vergeben.")
+        if self.sucht:
+            warnung.append("Prüft gerade, ob die Anzeige noch online ist" + ("." if self.an.text() else " und sucht die Mailadresse."))
+        elif not self.an.text():
+            warnung.append("Keine Mailadresse gefunden, weder in der Anzeige noch auf der Firmenseite. Viele Firmen nehmen "
+                           "Bewerbungen nur über ihr Portal an, bitte über „Im Browser öffnen“ nachsehen.")
+        elif self.an.text() == self.kern.kontakt(s) and "prüfen" in self.kern.fundort(s):
+            warnung.append(f"Die Adresse stammt {self.kern.fundort(s)}. In der Anzeige steht keine.")
         if s["status"] in ("beworben", "antwort", "absage") and not self.nachfassen:
             warnung.append(f"Hier hast du dich schon beworben{', am ' + tag(s['beworben_am']) if s['beworben_am'] else ''}.")
         if not self.nachfassen and self.anhang() is None:

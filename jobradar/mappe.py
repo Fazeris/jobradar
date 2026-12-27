@@ -423,7 +423,7 @@ def bauen(s, e, ki, unterlagen: Unterlagen, ziel: Path, melde=lambda t: None, he
             "staerke": p.staerke, "schwaeche": p.schwaeche, "text": "\n\n".join([f.betreff, f.anrede, *f.absaetze]),
             "anrede": f.anrede})
     erg = {
-        "titel": s["titel"], "firma": s["firma"], "stellentyp": entwurf.stellentyp, "ohne_ki": ki is None,
+        "stelle": s.get("id", 0), "titel": s["titel"], "firma": s["firma"], "stellentyp": entwurf.stellentyp, "ohne_ki": ki is None,
         "begruendung": vergleich.begruendung, "bewerbungsweg": entwurf.bewerbungsweg,
         "fehlend": entwurf.fehlende_unterlagen, "keywords": len(entwurf.anforderungen),
         "ohne_beleg": [a.begriff for a in entwurf.anforderungen if not a.beleg.strip()], "hinweise": hinweise,
@@ -562,6 +562,36 @@ def laden(ordner: str) -> dict | None:
         return {**json.loads((Path(ordner) / "vergleich.json").read_text(encoding="utf-8")), "ordner": ordner}
     except (OSError, ValueError):
         return None
+
+
+def abgleichen(speicher, ziel: Path) -> tuple:
+    """Datenbank und Mappenordner auf einen Stand bringen: (ausgetragen, wieder zugeordnet)."""
+    if not ziel.is_dir():  # Laufwerk oder OneDrive gerade nicht da, nichts austragen
+        return 0, 0
+    aus, stellen, bekannt = 0, {}, set()
+    for s in speicher.alle():
+        da = bool(s["mappe"]) and (Path(s["mappe"]) / "vergleich.json").exists()
+        if s["mappe"] and not da and Path(s["mappe"]).parent.is_dir():
+            speicher.mappe_setzen(s["id"], "")
+            aus += 1
+        elif s["mappe"]:
+            bekannt.add(Path(s["mappe"]))
+        stellen[s["id"]] = (s["titel"], s["firma"], da or bool(s["mappe"] and not Path(s["mappe"]).parent.is_dir()))
+    ein = 0
+    if all(drin for _, _, drin in stellen.values()):
+        return aus, ein
+    for datei in sorted(ziel.glob("*/vergleich.json"), key=lambda d: d.stat().st_mtime, reverse=True):
+        erg = laden(str(datei.parent)) if datei.parent not in bekannt else None
+        if not erg or not erg.get("fassungen"):
+            continue
+        kennung = (erg.get("titel"), erg.get("firma"))
+        passend = [i for i, (t, f, drin) in stellen.items() if (t, f) == kennung]
+        id_ = erg.get("stelle") if erg.get("stelle") in passend else passend[0] if len(passend) == 1 else 0
+        if id_ and not stellen[id_][2]:
+            speicher.mappe_setzen(id_, str(datei.parent))
+            stellen[id_] = (*kennung, True)
+            ein += 1
+    return aus, ein
 
 
 def paket_sortieren(namen: list) -> dict:

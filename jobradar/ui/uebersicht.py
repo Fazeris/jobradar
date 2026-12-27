@@ -112,7 +112,7 @@ class Uebersicht(Seite):
             k = PushButton("Nachfassen")
             k.clicked.connect(lambda *_, i=s["id"]: self.fenster.versenden(i, nachfassen=True))
             self.rechts.addWidget(Zeile(self.fenster, s, f"{s['firma']}, beworben am {tag(s['beworben_am'])}, keine Antwort", k))
-        for s in ansicht.sortiert([z for z in sp.liste("interessant") if z["mappe"]], "Relevanz", heute)[:4]:
+        for s in ansicht.sortiert([z for z in sp.liste("interessant") if z["mappe"] and not z["weg"]], "Relevanz", heute)[:4]:
             k = PushButton("Bewerben")
             k.clicked.connect(lambda *_, i=s["id"]: self.fenster.versenden(i))
             self.rechts.addWidget(Zeile(self.fenster, s, f"{s['firma']}, Mappe ist fertig", k))

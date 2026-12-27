@@ -28,7 +28,9 @@ class Speicher:
             for spalte, art in (("bewerbung", "TEXT DEFAULT ''"), ("mappe", "TEXT DEFAULT ''"),
                                 ("fern", "INTEGER DEFAULT 0"), ("notiz", "TEXT DEFAULT ''"),
                                 ("beworben_am", "TEXT DEFAULT ''"), ("kontakt", "TEXT DEFAULT ''"),
-                                ("nachgefasst", "TEXT DEFAULT ''")):
+                                ("nachgefasst", "TEXT DEFAULT ''"), ("weg", "TEXT DEFAULT ''"),
+                                ("geprueft", "TEXT DEFAULT ''"), ("online", "INTEGER DEFAULT 0"), ("mail", "TEXT DEFAULT ''"),
+                                ("mail_quelle", "TEXT DEFAULT ''")):
                 if spalte not in da:
                     db.execute(f"ALTER TABLE stellen ADD COLUMN {spalte} {art}")
                     if spalte == "fern":
@@ -58,7 +60,7 @@ class Speicher:
     def bekannt(self, stelle: Stelle) -> bool:
         with self._db() as db:
             return db.execute(
-                "SELECT 1 FROM stellen WHERE schluessel=? OR (quelle=? AND quelle_id=?) "
+                "SELECT 1 FROM stellen WHERE (schluessel=? AND weg='') OR (quelle=? AND quelle_id=?) "
                 "UNION SELECT 1 FROM gesehen WHERE quelle=? AND quelle_id=?",
                 (stelle.schluessel, *[stelle.quelle, stelle.quelle_id] * 2)).fetchone() is not None
 
@@ -81,11 +83,44 @@ class Speicher:
                 (s.schluessel, s.quelle, s.quelle_id, s.titel, s.firma, s.ort, s.url,
                  s.beschreibung, s.datum, s.gehalt, int(s.remote),
                  datetime.now().isoformat(timespec="seconds"), wort_note, grund, int(s.fern)))
-            return cur.rowcount == 1
+            if cur.rowcount == 1:
+                return True
+            # Gleiche Stelle neu ausgeschrieben, nachdem die alte Anzeige verschwunden war
+            alt = db.execute("SELECT id FROM stellen WHERE schluessel=? AND weg<>'' AND quelle_id<>?", (s.schluessel, s.quelle_id)).fetchone()
+            if alt:
+                db.execute("""UPDATE stellen SET quelle=?, quelle_id=?, url=?, beschreibung=?, datum=?, gehalt=?, weg='', geprueft='',
+                    mail='', mail_quelle='' WHERE id=?""", (s.quelle, s.quelle_id, s.url, s.beschreibung, s.datum, s.gehalt, alt["id"]))
+                self._notieren(db, alt["id"], "Wieder ausgeschrieben")
+            return bool(alt)
+
+    # Anzeige noch da, Mailadresse -----------------------------------------
+    def online_setzen(self, id_: int, da: bool | None) -> bool:
+        """da: None heißt nicht feststellbar, dann bleibt der alte Stand. True, wenn die Anzeige neu verschwunden ist."""
+        jetzt = datetime.now().isoformat(timespec="seconds")
+        with self._db() as db:
+            alt = db.execute("SELECT weg FROM stellen WHERE id=?", (id_,)).fetchone()
+            if not alt:
+                return False
+            db.execute("UPDATE stellen SET geprueft=?, online=? WHERE id=?", (jetzt, bool(da), id_))
+            if da is None or bool(alt["weg"]) == (not da):
+                return False
+            db.execute("UPDATE stellen SET weg=? WHERE id=?", ("" if da else jetzt, id_))
+            self._notieren(db, id_, "Anzeige ist wieder online" if da else "Anzeige ist nicht mehr online")
+            return not da
+
+    def mail_setzen(self, id_: int, mail: str, quelle: str) -> None:
+        with self._db() as db:
+            db.execute("UPDATE stellen SET mail=?, mail_quelle=? WHERE id=?", (mail, quelle, id_))
+
+    def offene(self, mindestnote: int) -> list:
+        """Noch nicht beworben und online, Vorgemerkte zuerst."""
+        with self._db() as db:
+            return db.execute(f"""SELECT *, {NOTE} AS note FROM stellen WHERE weg='' AND (status='interessant'
+                OR (status='neu' AND {NOTE}>=?)) ORDER BY status='interessant' DESC, note DESC""", (mindestnote,)).fetchall()
 
     def ohne_ki(self, limit: int) -> list:
         with self._db() as db:
-            return db.execute("""SELECT * FROM stellen WHERE ki_note IS NULL AND status='neu'
+            return db.execute("""SELECT * FROM stellen WHERE ki_note IS NULL AND status='neu' AND weg=''
                 AND wort_note>=30 ORDER BY wort_note DESC, id DESC LIMIT ?""", (limit,)).fetchall()
 
     def ki_setzen(self, id_: int, note: int, grund: str) -> None:
@@ -95,7 +130,7 @@ class Speicher:
     def zu_melden(self, mindestnote: int) -> list:
         with self._db() as db:
             return db.execute(f"""SELECT *, {NOTE} AS note FROM stellen WHERE gemeldet=0
-                AND status='neu' AND {NOTE}>=? ORDER BY note DESC""", (mindestnote,)).fetchall()
+                AND status='neu' AND weg='' AND {NOTE}>=? ORDER BY note DESC""", (mindestnote,)).fetchall()
 
     def gemeldet(self, ids: list) -> None:
         with self._db() as db:
@@ -103,11 +138,13 @@ class Speicher:
 
     def liste(self, status: str = "", mindestnote: int = 0) -> list:
         wo, werte = f"{NOTE}>=?", [mindestnote]
-        if status:
-            wo += " AND status=?"
+        if status == "weg":
+            wo += " AND weg<>'' AND status<>'ausgeblendet'"
+        elif status:
+            wo += " AND status=? AND (status<>'neu' OR weg='')"
             werte.append(status)
         else:
-            wo += " AND status<>'ausgeblendet'"
+            wo += " AND status<>'ausgeblendet' AND (status<>'neu' OR weg='')"
         with self._db() as db:
             return db.execute(f"SELECT *, {NOTE} AS note FROM stellen WHERE {wo} "
                               "ORDER BY note DESC, gefunden DESC", werte).fetchall()
@@ -168,7 +205,7 @@ class Speicher:
 
     def zahlen(self) -> dict:
         with self._db() as db:
-            return {z["status"]: z["n"] for z in db.execute("SELECT status, COUNT(*) n FROM stellen GROUP BY status")}
+            return {z["status"]: z["n"] for z in db.execute("SELECT status, COUNT(*) n FROM stellen WHERE status<>'neu' OR weg='' GROUP BY status")}
 
     def nachfassen(self, bis: str) -> list:
         """Beworben bis zu diesem Tag, ohne Antwort und noch nicht nachgefragt."""

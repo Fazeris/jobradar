@@ -19,6 +19,9 @@ def fenster(tmp_path, monkeypatch):
     monkeypatch.setenv("JOBRADAR_DATEN", str(tmp_path))
     monkeypatch.setattr(kern, "mappenordner", lambda: tmp_path / "mappen")
     monkeypatch.setattr(kern.scan, "faellig", lambda *a: False)
+    monkeypatch.setattr(kern.pruefen, "durchgang", lambda *a, **k: [])
+    monkeypatch.setattr(kern.pruefen, "online", lambda s: True)
+    monkeypatch.setattr(kern.pruefen, "mail_suchen", lambda s, *a: ("", ""))
     geheim = {}
     for modul in (kern, dialoge):
         monkeypatch.setattr(modul, "schluessel_lesen", lambda n: geheim.get(n, ""))
@@ -111,6 +114,69 @@ def test_mappe_bauen_aendern_senden(fenster, monkeypatch):
     s = fenster.kern.speicher.eine(1)
     assert s["beworben_am"] == date.today().isoformat() and s["kontakt"] == "jobs@firma.de"
     assert raus[0]["To"] == "jobs@firma.de" and list(raus[0].iter_attachments())
+
+
+def test_mappen_gleichen_sich_ab(fenster, monkeypatch, tmp_path):
+    import shutil
+    from pathlib import Path
+    sp = fenster.kern.speicher
+    fenster.kern.bauen([1, 2])
+    bis(lambda: not fenster.kern.baut and sp.eine(2)["mappe"], 40)
+    fenster.gehe("mappen")
+    m = fenster.seiten["mappen"]
+    assert m.wahl.count() == 2 and m.filter.itemText(0) == "Offene Mappen (2)" and m.empfaenger.text() == "jobs@firma.de"
+    assert m.anzeige.text() == "Online"
+    fenster.kern.status([1], "beworben")
+    assert m.wahl.count() == 1 and m.id == 2 and m.filter.itemText(1) == "Beworben (1)"
+    fenster.mappe_zeigen(1)  # löst den Filter
+    assert m.id == 1 and m.filter.currentIndex() == 3 and m.senden.text() == "Nochmal senden"
+    m.filter.setCurrentIndex(0)
+    monkeypatch.setattr(kern.pruefen, "online", lambda s: False)
+    m.pruefen.click()
+    bis(lambda: sp.eine(2)["weg"] and m.mitte.currentIndex() == 1)
+    assert not m.senden.isEnabled()
+    m.filter.setCurrentIndex(2)
+    assert m.id == 2 and m.anzeige.text() == "Nicht mehr online"
+    # Ordner im Explorer gelöscht, danach aus dem Papierkorb zurückgeholt
+    alt = Path(sp.eine(2)["mappe"])
+    m.pdf.dokument.close()
+    shutil.move(alt, tmp_path / "papierkorb")
+    fenster.kern.geaendert.emit()
+    assert not sp.eine(2)["mappe"] and m.filter.itemText(3) == "Alle Mappen (1)"
+    shutil.move(tmp_path / "papierkorb", alt)
+    fenster.kern.geaendert.emit()
+    assert sp.eine(2)["mappe"] == str(alt)
+    # Ganzer Ordner nicht erreichbar: nichts austragen
+    (tmp_path / "mappen").rename(tmp_path / "weg")
+    fenster.kern.geaendert.emit()
+    assert sp.eine(1)["mappe"] and sp.eine(2)["mappe"]
+
+
+def test_bau_bricht_bei_verschwundener_anzeige_ab(fenster, monkeypatch):
+    monkeypatch.setattr(kern.pruefen, "online", lambda s: False)
+    texte = []
+    fenster.kern.baufehler.connect(lambda _, t: texte.append(t))
+    fenster.kern.bauen([4])
+    bis(lambda: texte)
+    s = fenster.seiten["stellen"]
+    fenster.gehe("stellen")
+    assert "nicht mehr online" in texte[0] and s.modell.rowCount() == 5
+    fenster.stellen_mit("weg")
+    assert [z["id"] for z in s.modell.zeilen] == [4] and "nicht mehr online" in s.detail.hinweis.text()
+    fenster.kern.bauen([4])  # beim zweiten Mal trotzdem
+    bis(lambda: fenster.kern.speicher.eine(4)["mappe"], 30)
+
+
+def test_versand_sucht_die_adresse(fenster, monkeypatch):
+    neu = fenster.kern.stelle_anlegen("Berater", "Muster GmbH", "Hof", "https://a.test", "Ohne Adresse")
+    monkeypatch.setattr(kern.pruefen, "mail_suchen", lambda s, *a: ("personal@muster.test", "muster.test/karriere"))
+    d = dialoge.Versand(fenster, fenster.kern.speicher.eine(neu))
+    assert "sucht die Mailadresse" in d.hinweis.text()
+    bis(lambda: d.an.text() == "personal@muster.test")
+    assert "von muster.test/karriere, bitte prüfen" in d.hinweis.text()
+    d.an.setText("eigene@muster.test")
+    assert "bitte prüfen" not in d.hinweis.text()
+    d.deleteLater()
 
 
 def test_versandfehler_aendert_nichts(fenster, monkeypatch):

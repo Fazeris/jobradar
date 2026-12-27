@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import ansicht, mappe, scan, versand
+from .. import ansicht, mappe, pruefen, scan, versand
 from ..bewertung import KiFehler, stichwortnote
 from ..einstellungen import Einstellungen, datenordner, schluessel_lesen
 from ..ki import JE_MAPPE, Gemini
@@ -31,6 +31,7 @@ class Kern(QObject):
     baustand = Signal(int, str)  # Stelle, Text; leer heißt fertig
     baufehler = Signal(int, str)
     gesucht = Signal(object)
+    verschwunden = Signal(object)  # vorgemerkte Stellen, deren Anzeige weg ist
     _ruf = Signal(object)
 
     def __init__(self):
@@ -42,7 +43,7 @@ class Kern(QObject):
         self.protokoll = deque(self._altes_protokoll(), maxlen=2000)
         self.warteschlange, self.baut = deque(), 0
         self.baubeginn, self.gemini = datetime.now(), None
-        self.benotet = self.nochmal = False
+        self.benotet = self.nochmal = self.prueft = False
         self._ruf.connect(lambda f: f())
         self._sichern = QTimer(self, singleShot=True, interval=700)
         self._sichern.timeout.connect(self.sichern)
@@ -128,11 +129,49 @@ class Kern(QObject):
             self.melden(f"Fertig: {erg.neu} neue Stellen, {len(erg.melden)} ab Mindestnote")
             self.geaendert.emit()
             self.gesucht.emit(erg)
+            self.nachpruefen()
         self.im_hintergrund(lambda: scan.scannen(e, self.speicher, self.aus_thread), fertig,
                             lambda f: fertig(scan.Ergebnis(fehler=[f"Suche abgebrochen: {type(f).__name__}: {f}"])))
 
     def faellig(self) -> bool:
         return not self.laeuft and scan.faellig(self.speicher, self.e, datetime.now())
+
+    def nachpruefen(self):
+        """Im Hintergrund: sind die Anzeigen noch online, und an wen geht die Bewerbung?"""
+        if self.prueft:
+            return
+        self.prueft, note = True, self.e.mindestnote
+        self.speicher.merken("letzte_pruefung", datetime.now().isoformat())
+
+        def fertig(weg):
+            self.prueft = False
+            self.geaendert.emit()
+            if weg:
+                self.verschwunden.emit(weg)
+
+        def fehler(f):
+            self.melden(f"Anzeigen nicht geprüft: {type(f).__name__}: {f}")
+            fertig([])
+        self.im_hintergrund(lambda: pruefen.durchgang(self.speicher, note, self.aus_thread), fertig, fehler)
+
+    def pruefung_faellig(self) -> bool:
+        zuletzt = self.speicher.merker("letzte_pruefung")
+        return not self.laeuft and not self.prueft and (
+            not zuletzt or datetime.now() - datetime.fromisoformat(zuletzt) > timedelta(hours=12))
+
+    def pruefe(self, id_, fertig, mail=True, fehler=None):
+        """Eine Stelle sofort prüfen. fertig(Stelle, neu verschwunden)"""
+        def arbeit():
+            weg = pruefen.pruefe(self.speicher, self.speicher.eine(id_))
+            s = self.speicher.eine(id_)
+            if mail and not self.kontakt(s):
+                pruefen.suche_mail(self.speicher, s)
+            return weg
+
+        def gut(weg):
+            self.geaendert.emit()
+            fertig(self.speicher.eine(id_), weg)
+        self.im_hintergrund(arbeit, gut, fehler)
 
     def gmail_bereit(self) -> bool:
         return bool(self.e.mail_adresse and schluessel_lesen("gmail"))
@@ -172,7 +211,20 @@ class Kern(QObject):
         return neu
 
     def kontakt(self, s) -> str:
-        return s["kontakt"] or versand.adresse_finden(s["beschreibung"])
+        return s["kontakt"] or versand.adresse_finden(s["beschreibung"]) or s["mail"]
+
+    def fundort(self, s) -> str:
+        """Woher die Adresse kommt, damit man ihr nicht blind traut."""
+        if s["kontakt"]:
+            return "von dir benutzt"
+        if versand.adresse_finden(s["beschreibung"]) or s["mail_quelle"] == "Anzeige":
+            return "aus der Anzeige"
+        return f"von {s['mail_quelle']}, bitte prüfen" if s["mail"] else ""
+
+    def mappen_abgleichen(self):
+        aus, ein = mappe.abgleichen(self.speicher, mappenordner())
+        if aus or ein:
+            self.melden(f"Mappen abgeglichen: {aus} gelöschte ausgetragen, {ein} wieder zugeordnet")
 
     def nachfassen(self) -> list:
         if not self.e.nachfassen_tage:
@@ -234,6 +286,9 @@ class Kern(QObject):
                 self.melden(f"    {h}")
             ende()
             self.gebaut.emit(id_, erg)
+            if not self.kontakt(self.speicher.eine(id_)):
+                self.im_hintergrund(lambda: pruefen.suche_mail(self.speicher, self.speicher.eine(id_)),
+                                    lambda _: self.geaendert.emit())
 
         def fehler(f):
             t = str(f) if isinstance(f, (mappe.MappeFehler, KiFehler)) else f"Mappe nicht gebaut: {type(f).__name__}: {f}"
@@ -243,5 +298,12 @@ class Kern(QObject):
         ki = self.gemini = Gemini(schluessel) if schluessel else None
         if ki:
             ki.frist_setzen(JE_MAPPE)
-        self.im_hintergrund(lambda: mappe.bauen(s, e, ki, unterlagen,
-                                                mappenordner(), melde), fertig, fehler)
+
+        def arbeit():
+            if not s["weg"] and not pruefen.frisch(s, 2):
+                melde("Prüft, ob die Anzeige noch online ist")
+                if pruefen.pruefe(self.speicher, s):
+                    raise mappe.MappeFehler("Die Anzeige ist nicht mehr online, deshalb wurde keine Mappe gebaut. "
+                                            "Noch einmal auf „Mappe bauen“ klicken baut sie trotzdem.")
+            return mappe.bauen(s, e, ki, unterlagen, mappenordner(), melde)
+        self.im_hintergrund(arbeit, fertig, fehler)
