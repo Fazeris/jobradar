@@ -1,7 +1,7 @@
 name: Windows-Programm bauen
 on: [push, workflow_dispatch]
 permissions:
-  contents: read
+  contents: write  # für den Download unter Releases
 jobs:
   bauen:
     runs-on: windows-latest
@@ -26,7 +26,7 @@ jobs:
         run: |
           $p = Start-Process dist/Jobradar.exe -ArgumentList '--einrichten' -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Einrichten hängt' }
-          if ($p.ExitCode -ne 0) { throw "Einrichten: Code $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { Get-Content einrichten-fehler.txt; exit 1 }
           $exe = "$env:LOCALAPPDATA\Programs\Jobradar\Jobradar.exe"
           $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Jobradar.lnk'
           if (-not (Test-Path $exe)) { throw 'exe fehlt' }
@@ -47,3 +47,8 @@ jobs:
           name: Jobradar
           path: dist/Jobradar.exe
           if-no-files-found: error
+      - name: Als Download bereitstellen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" dist/Jobradar.exe --target ${{ github.sha }} --title "Jobradar Build ${{ github.run_number }}" --notes "Jobradar.exe laden, doppelklicken, Einrichten bestätigen."

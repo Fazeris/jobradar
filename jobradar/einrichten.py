@@ -24,10 +24,15 @@ def einrichten() -> Path:
     exe = ziel()
     exe.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(sys.executable, exe)
-    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", VERKNUEPFUNG],
-                   env={**os.environ, "JOBRADAR_ZIEL": str(exe)}, check=True, timeout=60,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
     autostart.setzen(True, str(exe))
+    # PSModulePath einer neueren PowerShell bringt die in Windows enthaltene durcheinander.
+    umgebung = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    lauf = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", VERKNUEPFUNG],
+                          env={**umgebung, "JOBRADAR_ZIEL": str(exe)}, timeout=60,
+                          stdin=subprocess.DEVNULL, capture_output=True,
+                          creationflags=subprocess.CREATE_NO_WINDOW)
+    if lauf.returncode:
+        raise OSError("Desktop-Symbol: " + lauf.stderr.decode("utf-8", "replace")[:300])
     return exe
 
 

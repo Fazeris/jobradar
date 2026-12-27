@@ -40,7 +40,12 @@ def main():
         os._exit(code)
     from . import einrichten
     if "--einrichten" in sys.argv:  # ohne Rückfrage, für den automatischen Test
-        einrichten.einrichten()
+        try:
+            einrichten.einrichten()
+        except Exception:
+            with open("einrichten-fehler.txt", "w", encoding="utf-8") as f:
+                traceback.print_exc(file=f)
+            os._exit(1)
         return
     if einrichten.noetig() and einrichten.anbieten():
         return
