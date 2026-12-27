@@ -46,3 +46,5 @@ Alles liegt in `%LOCALAPPDATA%\Jobradar`, Schlüssel in der Windows-Anmeldeinfor
 `pip install -r requirements.txt pytest`, dann `python start.py` oder `python -m pytest`.
 
 Oberfläche: PySide6 und [QFluentWidgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets). Wegen deren Lizenz steht das Programm unter GPLv3. Schriften: Poppins (OFL).
+
+Jeder Push baut, testet und veröffentlicht eine neue Fassung, die beim nächsten Start auf dem PC ankommt. Mit `[probe]` in der Commit-Nachricht wird nur gebaut und getestet.
