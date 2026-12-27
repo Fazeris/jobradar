@@ -8,7 +8,7 @@ from .modell import Stelle, normal
 AUSBILDUNG = re.compile(r"\b(ausbildung|azubi\w*|auszubildende\w*|duales? studium)\b")
 BEHOERDE = re.compile(r"\b(stadt|gemeinde|markt|landkreis|landratsamt|freistaat|regierung|bezirk|bund|bundes\w+|landes\w+"
                       r"|ministerium|finanzamt|amtsgericht|landgericht|polizei\w*|behoerde|universitaet|hochschule"
-                      r"|anstalt|koerperschaft|kommunal\w*|verwaltungsgemeinschaft|zweckverband)\b")
+                      r"|anstalt|koerperschaft|kommunal\w*|verwaltungsgemeinschaft|zweckverband|rentenversicherung|berufsgenossenschaft|jobcenter)\b")
 
 SYSTEM = """Du bewertest, wie gut eine Stellenanzeige zu einer Person passt.
 Note 0 bis 100: ab 80 sehr passend, 60 bis 79 passend mit Lücken, 40 bis 59 nur teilweise, darunter unpassend.
@@ -121,7 +121,7 @@ class Ki:
         client = self.client.with_options(timeout=400) if gruendlich else self.client
         try:
             antwort = client.messages.parse(
-                model=self.modell, max_tokens=16000 if gruendlich else 8000, system=system,
+                model=self.modell, max_tokens=20000 if gruendlich else 8000, system=system,
                 output_config={"effort": "medium" if gruendlich else "low"},
                 messages=[{"role": "user", "content": text}], output_format=form)
         except a.AuthenticationError:

@@ -56,6 +56,8 @@ class Einstellungen:
     mail: str = ""
     angaben: str = ""
     lebenslauf: str = ""
+    ki_mappe: bool = True  # wirkt nur mit Claude-Schlüssel
+    lebenslauf_neu: bool = True  # je Stelle neu schreiben statt der eigenen PDF
     zeugnisse: list = field(default_factory=list)
     unterschrift: str = ""
 

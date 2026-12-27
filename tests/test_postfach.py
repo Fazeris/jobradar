@@ -71,7 +71,10 @@ def test_allerweltsnamen_treffen_nicht(firma):
     ("5 Tipps für die Bewerbung", "So überzeugst du", False),
     ("Bewerbung über Indeed: Sekretär", "weitergeleitet", True),
     ("We have received your application!", "Thank you for applying", True),
-    ("Vielen Dank für deine Bewerbung", "", True)])
+    ("Vielen Dank für deine Bewerbung", "", True),
+    ("Einladung zum digitalen Vorstellungsgespräch", "Guten Tag", True),
+    ("Eingangsbestätigung", "Ich habe den Bogen Ihren Bewerbungsunterlagen hinzugefügt", True),
+    ("Jobsuche nach 50", "Tipps für das Vorstellungsgespräch", False)])
 def test_was_als_bewerbung_zaehlt(betreff, text, zaehlt):
     assert beleg(betreff, text, von="a@b.example")[0].bewerbung is zaehlt
 
@@ -99,6 +102,10 @@ class FalschesGmail(socketserver.StreamRequestHandler):
                 self.wfile.write(b"* 2 EXISTS\r\n* OK [UIDVALIDITY 7] gueltig\r\n")
                 fertig = b"OK [READ-ONLY] fertig"
             elif wort.startswith(b"UID SEARCH"):
+                laenge = int(befehl.rsplit(b"{", 1)[1].split(b"}")[0])
+                self.wfile.write(b"+ weiter\r\n")
+                self.server.befehle.append(self.rfile.read(laenge))
+                self.rfile.readline()
                 self.wfile.write(b"* SEARCH 5 9\r\n")
             elif wort.startswith(b"UID FETCH"):
                 for uid in befehl.split()[2].split(b","):
@@ -132,6 +139,7 @@ def test_abgleich_ueber_imap(gmail, tmp_path):
     assert (zwei["status"], zwei["bewerbung"]) == ("neu", "Firma: 20.12.2026")
     befehle = b"".join(gmail.befehle)
     assert b"EXAMINE" in befehle and b"SELECT" not in befehle and b"BODY.PEEK" in befehle
+    assert "subject:vorstellungsgespräch".encode() in befehle
     # Korrektur von Hand bleibt, Mails werden nicht erneut geladen
     sp.status_setzen(eins["id"], "neu")
     assert postfach.abgleichen(sp, konto, heute=HEUTE) == (1, 0)

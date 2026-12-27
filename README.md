@@ -23,10 +23,12 @@ Beim Schließen läuft das Programm neben der Uhr weiter. Bei ausgeschaltetem PC
 Unter „Zugänge“ Gmail-Adresse und ein [App-Passwort](https://myaccount.google.com/apppasswords) eintragen (setzt die Zwei-Faktor-Anmeldung voraus). Jobradar liest per IMAP nur lesend Bewerbungsmails der letzten zwölf Monate und erkennt Stellen über die Referenznummer der Arbeitsagentur oder über Firma und Titel. Auszüge dieser Mails liegen nur in der lokalen Datenbank.
 
 ## Bewerbungsmappe
-Unter „Unterlagen“ Absender, Lebenslauf und Zeugnisse hinterlegen, unter „Zugänge“ einen Claude-Schlüssel. „Mappe bauen“ schreibt drei Fassungen des Anschreibens (Nachweis, Bezug, Knapp), lässt sie in einer zweiten Anfrage bewerten und legt drei fertige PDFs nach `Dokumente\Jobradar Bewerbungen`. Fassungen mit unbelegten Aussagen, Platzhaltern oder Überlänge werden nur empfohlen, wenn es keine bessere gibt. Verschickt wird nichts.
+Unter „Unterlagen“ Absender, Lebenslauf und Zeugnisse hinterlegen, am einfachsten als ZIP. „Mappe bauen“ schreibt Deckblatt, drei Fassungen des Anschreibens (Nachweis, Bezug, Knapp), eine Profilseite mit den Schlagwörtern der Anzeige und einen passend geordneten Lebenslauf, legt die Zeugnisse nach Stellentyp dazu und legt drei fertige PDFs nach `Dokumente\Jobradar Bewerbungen`. Fassungen mit unbelegten Aussagen, Platzhaltern oder Überlänge werden nur empfohlen, wenn es keine bessere gibt. Verschickt wird nichts.
+
+Das geht ohne KI und ohne Kosten (`baukasten.py`: Textbausteine mit wörtlichen Angaben aus dem Lebenslauf). Mit Claude-Schlüssel unter „Zugänge“ schreibt Claude die Texte freier, zwei bis vier Anfragen je Mappe. Schlagwörter ohne Beleg im Lebenslauf werden angezeigt und nie behauptet.
 
 ## Daten
-Alles liegt in `%LOCALAPPDATA%\Jobradar`, Schlüssel in der Windows-Anmeldeinformationsverwaltung. Suchbegriffe und Ort gehen an die Portale. Profiltext, Angaben und Anzeige gehen nur bei eingeschalteter KI-Bewertung oder „Mappe bauen“ an Anthropic. Lebensläufe und Schlüssel gehören nicht in dieses Repo.
+Alles liegt in `%LOCALAPPDATA%\Jobradar`, Schlüssel in der Windows-Anmeldeinformationsverwaltung. Suchbegriffe und Ort gehen an die Portale. Profiltext, Angaben und Anzeige gehen nur bei hinterlegtem Claude-Schlüssel an Anthropic. Lebensläufe und Schlüssel gehören nicht in dieses Repo.
 
 ## Entwickeln
 `pip install -r requirements.txt pytest`, dann `python start.py` oder `python -m pytest`.

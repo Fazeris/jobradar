@@ -13,11 +13,18 @@ from email.utils import getaddresses
 from .modell import normal, ohne_html
 
 SERVER = "imap.gmail.com"
-ANFRAGE = ("newer_than:1y -in:drafts {subject:bewerbung subject:initiativbewerbung subject:beworben "
-           'subject:application subject:applying "ihre bewerbung" "deine bewerbung" '
-           '"thank you for applying"}')
+# Gmail sucht selbst, übertragen werden nur die Treffer. Newsletter der Jobbörsen bleiben draußen.
+WERBUNG = ("app.instaffo.com", "my.jobs.ch", "hiring.amazon", "jobagent.jobvector.de", "myworkday.com",
+           "email.hays.com", "news.bundeswehrkarriere.de", "jobalert.indeed.com", "alert.indeed.com")
+ANFRAGE = ("newer_than:1y -in:drafts -in:chats " + " ".join(f"-from:{w}" for w in WERBUNG) +
+           " {subject:bewerbung subject:initiativbewerbung subject:bewerbungsstatus subject:beworben "
+           "subject:eingangsbestätigung subject:vorstellungsgespräch subject:auswahlverfahren subject:applying "
+           'subject:application from:bewerbung "ihre bewerbung" "ihrer bewerbung" "deine bewerbung" '
+           '"deiner bewerbung" "ihre bewerbungsunterlagen" "ihren bewerbungsunterlagen" '
+           '"thank you for applying" "your application"}')
 HOECHSTENS = 1000
-ANFANG = 100_000  # Bytes je Mail, Anhänge werden nicht geladen
+REGELN = 2  # erhöhen, wenn Suche oder Erkennung sich ändern, dann wird einmal neu gelesen
+ANFANG = 40_000  # Bytes je Mail, der Text steht vorn, Anhänge werden nicht geladen
 FRISCH = timedelta(days=120)  # ältere Bewerbungen gelten nur noch als Hinweis auf die Firma
 
 UNFERTIG = re.compile(r"unvollst|abschlie(ß|ss)en|application key|incomplete|nicht abgeschlossen", re.I)
@@ -26,6 +33,9 @@ BESTAETIGT = re.compile(
     r"|(eingang|erhalt)\w* (ihrer|deiner|der) bewerb|bewerbung\w*[^.\n]{0,60}(erhalten|eingegangen|angekommen)"
     r"|bewerbung wurde|(ihre|deine) bewerbung (bei|als|um|auf|f(ü|ue)r|zum|zur)\b"
     r"|(zu|r) (ihrer|deiner) bewerbung|bei uns beworben|bewerbung (ü|ue)ber indeed|eingangsbest(ä|ae)tigung"
+    r"|einladung zu[mr]? [^.\n]{0,40}(vorstellungsgespr|auswahlverfahren|eignungstest|bewerbungsgespr)"
+    r"|ihren bewerbungsunterlagen|bewerbungsstatus"
+    r"|dank\w* f(ü|ue)r (ihr|dein) interesse an (einer|der|unserer) (stelle|position|ausbildung|t(ä|ae)tigkeit|mitarbeit)"
     r"|absage|thank you for (applying|your application)|(received|submitted) your application"
     r"|your application (for|to|as|was|has)", re.I)
 ANTWORT = re.compile(r"^\s*(aw|re|antwort|auto\w*|automat\w+ \w+)\s*:.*bewerbung", re.I)
@@ -141,11 +151,11 @@ class Gmail:
         if im.select(ordner, readonly=True)[0] != "OK":
             raise PostfachFehler("Postfach nicht lesbar")
         stand = im.response("UIDVALIDITY")[1][0]
-        neu_kennung = f"{self.adresse.lower()}|{stand.decode() if stand else ''}"
+        neu_kennung = f"{self.adresse.lower()}|{stand.decode() if stand else ''}|{REGELN}"
         if neu_kennung != kennung:
             bekannt = set()
-        anfrage = ANFRAGE.replace('"', '\\"')
-        antwort, daten = im.uid("SEARCH", "X-GM-RAW", f'"{anfrage}"')
+        im.literal = ANFRAGE.encode()  # als eigener Block, weil Umlaute darin stehen
+        antwort, daten = im.uid("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW")
         if antwort != "OK":
             raise PostfachFehler("Suche im Postfach nicht möglich")
         uids = [u for u in (int(x) for x in (daten[0] or b"").split()) if u not in bekannt]

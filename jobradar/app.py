@@ -6,6 +6,7 @@ import sys
 import threading
 import tkinter as tk
 import webbrowser
+import zipfile
 from datetime import date, datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -311,6 +312,9 @@ class App:
             self.v_person[name] = tk.StringVar(value=getattr(e, name))
             eingabe(self._zeile(a, t), self.v_person[name], 340).pack(side="left")
         a = self._abschnitt(f, "Dateien", "Jobradar legt sich eigene Kopien an, die Originale bleiben, wo sie sind.")
+        z = self._zeile(a, "Alles auf einmal")
+        knopf(z, "ZIP einlesen", self._paket, haupt=True, width=130).pack(side="left")
+        text(z, "Lebenslauf, Zeugnisse und Unterschrift, erkannt am Dateinamen", 12, leise=True).pack(side="left", padx=10)
         self.d_unterlagen = {}
         for name, t in (("lebenslauf", "Lebenslauf (PDF)"), ("zeugnisse", "Zeugnisse (PDFs)"),
                         ("unterschrift", "Unterschrift (Bild, freiwillig)")):
@@ -321,9 +325,11 @@ class App:
             self.d_unterlagen[name] = text(z, "", 12, leise=True, wraplength=430)
             self.d_unterlagen[name].pack(side="left", padx=6)
         self._unterlagen_zeigen()
-        a = self._abschnitt(f, "Angaben fürs Anschreiben", "Zum Beispiel: ab wann verfügbar, Vollzeit oder Teilzeit, "
-                            "was unbedingt erwähnt oder weggelassen werden soll. Nur was hier oder im Lebenslauf "
-                            "steht, darf ins Anschreiben.")
+        self.v_cv = tk.BooleanVar(value=e.lebenslauf_neu)
+        haken(self._zeile(a, "Lebenslauf"), "Für jede Stelle passend ordnen und neu gestalten, sonst eigene PDF beilegen",
+              self.v_cv).pack(side="left")
+        a = self._abschnitt(f, "Angaben fürs Anschreiben", "Zum Beispiel „Verfügbar ab sofort in Vollzeit.“ Sätze zu "
+                            "Beginn und Arbeitszeit kommen wörtlich ins Anschreiben. Alles andere hier beachtet nur Claude.")
         self.f_angaben = textfeld(a, 110)
         self.f_angaben.pack(fill="x", pady=(6, 0))
         fuellen(self.f_angaben, e.angaben)
@@ -352,8 +358,8 @@ class App:
         self.post_stand = text(a, "", 12, text_color=AKZENT, wraplength=760)
         self.post_stand.pack(anchor="w")
 
-        a = self._abschnitt(f, "Claude: Mappen und bessere Noten", "Nötig für „Mappe bauen“. Abgerechnet wird nach "
-                            "Verbrauch, ein Claude-Abo deckt das nicht ab. Lebenslauf und Anzeige gehen dafür an Anthropic.")
+        a = self._abschnitt(f, "Claude: freier formulierte Texte", "Mappen baut Jobradar auch ohne. Mit Schlüssel schreibt "
+                            "Claude sie freier. Abgerechnet wird nach Verbrauch, Lebenslauf und Anzeige gehen an Anthropic.")
         geheim(a, "anthropic", "Claude-API-Schlüssel")
         self.v_modell = tk.StringVar(value=next((n for n, m in MODELLNAMEN.items() if m == e.ki_modell),
                                                 next(iter(MODELLNAMEN))))
@@ -361,6 +367,8 @@ class App:
         wahl(z, self.v_modell, MODELLNAMEN, breite=210).pack(side="left")
         knopf(z, "Schlüssel holen", lambda: webbrowser.open("https://platform.claude.com/"), width=130).pack(
             side="left", padx=8)
+        self.v_kimappe = tk.BooleanVar(value=e.ki_mappe)
+        haken(self._zeile(a, "Mappen"), "Von Claude schreiben lassen, wenn ein Schlüssel da ist", self.v_kimappe).pack(side="left")
         self.v_ki, self.v_limit = tk.BooleanVar(value=e.ki_aktiv), tk.StringVar(value=str(e.ki_limit))
         z = self._zeile(a, "Noten")
         haken(z, "Neue Stellen von Claude bewerten lassen, höchstens", self.v_ki).pack(side="left")
@@ -382,8 +390,10 @@ class App:
     # Profil und Unterlagen ------------------------------------------------
     def _einlesen(self):
         dateien = filedialog.askopenfilenames(title="PDFs wählen", filetypes=[("PDF", "*.pdf")])
-        if not dateien:
-            return
+        if dateien:
+            self._profil_aus(dateien)
+
+    def _profil_aus(self, dateien):
         try:
             inhalt = "\n\n".join(pdf_text(d) for d in dateien)
         except Exception as f:  # pypdf wirft je nach defekter Datei sehr verschiedene Fehler
@@ -421,6 +431,29 @@ class App:
             self.v_arten["ausbildung"].set(True)
         self._vorschlag_eintragen(VORLAGEN[name], [])
 
+    def _paket(self):
+        datei = filedialog.askopenfilename(title="ZIP wählen", filetypes=[("ZIP", "*.zip")])
+        if datei:
+            self.paket_einlesen(datei)
+
+    def paket_einlesen(self, datei):
+        try:
+            with zipfile.ZipFile(datei) as z:
+                if sum(i.file_size for i in z.infolist()) > 200_000_000:
+                    raise ValueError("Das ZIP ist zu groß")
+                wahl = mappe.paket_sortieren(z.namelist())
+                inhalte = {k: [(Path(n).name, z.read(n)) for n in namen] for k, namen in wahl.items()}
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as f:
+            messagebox.showerror("Jobradar", f"ZIP nicht lesbar: {f}")
+            return
+        for name, teile in inhalte.items():
+            if teile:
+                self._unterlage_ablegen(name, teile)
+        if self.e.lebenslauf and inhalte["lebenslauf"]:
+            self._profil_aus([self.e.lebenslauf])
+        self.melden(f"Eingelesen: {len(inhalte['lebenslauf'])} Lebenslauf, {len(inhalte['zeugnisse'])} Zeugnisse, "
+                    f"{len(inhalte['unterschrift'])} Unterschrift. Bitte prüfen und speichern.")
+
     def _datei_waehlen(self, name):
         arten = [("Bild", "*.png *.jpg *.jpeg")] if name == "unterschrift" else [("PDF", "*.pdf")]
         if name == "zeugnisse":
@@ -431,9 +464,16 @@ class App:
             self._unterlage_setzen(name, dateien)
 
     def _unterlage_setzen(self, name, dateien):
-        ziel = self.ordner / "unterlagen" / name
         try:
             inhalte = [(Path(d).name, Path(d).read_bytes()) for d in dateien]
+        except OSError as f:
+            messagebox.showerror("Jobradar", f"Datei nicht lesbar: {f}")
+            return
+        self._unterlage_ablegen(name, inhalte)
+
+    def _unterlage_ablegen(self, name, inhalte):
+        ziel = self.ordner / "unterlagen" / name
+        try:
             shutil.rmtree(ziel, ignore_errors=True)
             ziel.mkdir(parents=True, exist_ok=True)
             for dateiname, inhalt in inhalte:
@@ -478,6 +518,7 @@ class App:
         e.wunschfirmen, e.firmen_verbergen = zeilen(self.f_firmen), self.v_verbergen.get()
         e.ausschluss, e.wuensche = zeilen(self.f_ausschluss), self.f_wuensche.get("1.0", "end").strip()
         e.ki_aktiv, e.ki_modell = self.v_ki.get(), MODELLNAMEN[self.v_modell.get()]
+        e.ki_mappe, e.lebenslauf_neu = self.v_kimappe.get(), self.v_cv.get()
         e.mail_adresse, e.aussehen = self.v_mail.get().strip(), self.v_aussehen.get()
         e.angaben = self.f_angaben.get("1.0", "end").strip()
         for name, var in self.v_person.items():
@@ -643,17 +684,12 @@ class App:
         s = self._gewaehlt()
         if not s or self.baut:
             return
-        schluessel = schluessel_lesen("anthropic")
-        if not schluessel:
-            self.seite("Zugänge")
-            messagebox.showinfo("Jobradar", "Für die Anschreiben braucht Jobradar deinen Claude-Schlüssel. "
-                                "Bitte hier eintragen und speichern.")
-            return
+        schluessel = schluessel_lesen("anthropic") if self.e.ki_mappe else ""
         e = Einstellungen(**vars(self.e))
         unterlagen = mappe.Unterlagen(Path(e.lebenslauf) if e.lebenslauf else None,
                                       [Path(z) for z in e.zeugnisse],
                                       Path(e.unterschrift) if e.unterschrift else None)
-        if not self.speicher.merker("mappe_ok"):
+        if schluessel and not self.speicher.merker("mappe_ok"):
             if not messagebox.askyesno("Jobradar", "Mappe bauen?\n\nLebenslauf und Anzeige gehen an Anthropic, "
                                        "zwei Anfragen je Mappe, abgerechnet über deinen Claude-Schlüssel. "
                                        "Verschickt wird nichts.\n\nDiese Frage kommt nur einmal."):
@@ -662,7 +698,7 @@ class App:
         self.baut = True
         self.d_bauen.configure(state="disabled", text="Baut gerade")
         threading.Thread(target=self._mappe, daemon=True,
-                         args=(dict(s), e, Ki(schluessel, e.ki_modell), unterlagen)).start()
+                         args=(dict(s), e, Ki(schluessel, e.ki_modell) if schluessel else None, unterlagen)).start()
 
     def _mappe(self, s, e, ki, unterlagen):
         def melde(t):
@@ -714,6 +750,11 @@ class App:
             hinweise.append("Verlangt, aber nicht vorhanden: " + ", ".join(erg["fehlend"]))
         if erg["weggelassen"]:
             hinweise.append("Nicht beigelegt: " + ", ".join(erg["weggelassen"]))
+        if erg.get("keywords"):
+            ohne = erg["ohne_beleg"]
+            hinweise.append(f"Schlagwörter der Anzeige: {erg['keywords'] - len(ohne)} von {erg['keywords']} belegt"
+                            + (", nicht im Lebenslauf: " + ", ".join(ohne) if ohne else ""))
+        hinweise += erg.get("hinweise", [])
         if erg["kurze_anzeige"]:
             hinweise.append("Der Anzeigentext war sehr kurz, bitte mit der Originalanzeige vergleichen.")
         text(innen, "\n".join(hinweise), 12, leise=True, wraplength=1040).pack(anchor="w", pady=(4, 10))

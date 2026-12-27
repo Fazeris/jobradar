@@ -4,7 +4,7 @@ from datetime import date, datetime
 import pytest
 from pypdf import PdfReader
 
-from jobradar import ansicht, mappe
+from jobradar import ansicht, baukasten, blatt, mappe
 from jobradar.bewertung import ausgeschlossen, monatsgehalt, stichwortnote
 from jobradar.einstellungen import Einstellungen
 from jobradar.modell import Stelle
@@ -16,35 +16,65 @@ STELLE = {"titel": "Kundenberater (m/w/d)", "firma": "Müller & Söhne GmbH", "o
           "quelle_id": "1", "beschreibung": "Bewerbung an Frau Beispiel, Hauptstraße 5, 96317 Kronach. " * 12}
 
 
+CV = """Erika Größe
+geboren am 01.02.1990
+PROFIL
+Kundenberaterin mit Erfahrung am Telefon. Ich spreche Deutsch.
+BERUFSERFAHRUNG
+01/2024 – 02/2025 Kundenberater
+Alpha GmbH, Kronach
+– Telefonische Bearbeitung von Kundenanliegen und
+Reklamationen
+– Top-5-Verkäufer im Team
+03/2023 – 04/2023 Ausbildung (nicht fortgeführt)
+Beta KG
+KENNTNISSE
+Sprachen Deutsch (Muttersprache), Englisch (fließend)
+IT und Online MS Office (Word, Excel), CRM-Systeme,
+HTML
+REFERENZEN
+Service „Sie arbeitete stets äußerst sorgfältig und zu unserer vollsten Zufriedenheit.“
+Alpha GmbH, Arbeitszeugnis 2025
+"""
+
+
 class FalscheKi:
-    def __init__(self, noten=(70, 90, 80), unbelegt=((), (), ()), anrede="Sehr geehrte Frau Beispiel,", text="Satz."):
+    def __init__(self, noten=(70, 90, 80), unbelegt=((), (), ()), anrede="Sehr geehrte Frau Beispiel,", text="Satz.", zeit="01/2024 – 02/2025"):
         self.noten, self.unbelegt, self.anrede, self.text = noten, unbelegt, anrede, text
-        self.fragen = []
+        self.fragen, self.zeit = [], zeit
 
     def frage(self, system, text, form, gruendlich=False):
         self.fragen.append((system, text))
         if form is mappe.Entwurf:
             return mappe.Entwurf(
+                anforderungen=[mappe.Anforderung(begriff="Bewerbung", beleg="Praxis"),
+                               mappe.Anforderung(begriff="Hauptstraße", beleg=""),
+                               mappe.Anforderung(begriff="Erfunden", beleg="x")],
+                unterzeile="Service", kurzprofil="Kurz.", zitate=[mappe.Zitat(text="Nie gesagt", quelle="X")],
+                lebenslauf=mappe.Lebenslauf(kenntnisse=[], abschnitte=[mappe.Abschnitt(titel="Beruf", stationen=[
+                    mappe.Station(zeitraum=self.zeit, titel="Kundenberater", firma="Alpha GmbH", punkte=[]),
+                    mappe.Station(zeitraum="03/2023 – 04/2023", titel="Ausbildung (nicht fortgeführt)", firma="Beta KG",
+                                  punkte=[])])]),
                 stellentyp="Privatwirtschaft", zeugnisse=[2, 2, 9], fehlende_unterlagen=[], bewerbungsweg="Mail",
                 empfaenger=["Müller & Söhne GmbH", "Erfundene Straße 1", "Hauptstraße 5", "96317 Kronach"],
                 fassungen=[mappe.Fassung(betreff="Bewerbung", anrede=self.anrede, absaetze=[self.text] * 3)] * 3)
-        return mappe.Vergleich(begruendung="Weil.", pruefungen=[
+        return mappe.Vergleich(begruendung="Weil.", unterlagen_unbelegt=[], pruefungen=[
             mappe.Pruefung(passung=n, konkret=n, sprache=n, unbelegt=list(u), staerke="a", schwaeche="b")
             for n, u in zip(self.noten, self.unbelegt)])
 
 
 @pytest.fixture
 def e():
-    return Einstellungen(profiltext="Berufserfahrung", name="Erika Größe", strasse="Weg 1", plz_ort="96317 Kronach")
+    return Einstellungen(profiltext=CV, name="Erika Größe", strasse="Weg 1", plz_ort="96317 Kronach")
 
 
 @pytest.fixture
 def unterlagen(tmp_path):
-    ab = mappe.Absender("Erika Größe", "Weg 1", "96317 Kronach", "", "")
+    ab = blatt.Absender("Erika Größe", "Weg 1", "96317 Kronach", "", "")
     pfade = []
     for name in ("lebenslauf", "1_Schulzeugnis", "2_Arbeitszeugnis"):
         pfade.append(tmp_path / f"{name}.pdf")
-        pfade[-1].write_bytes(mappe.deckblatt_pdf(ab, name, "", []))
+        pfade[-1].write_bytes(blatt.deckblatt(ab, name, "", "", []))
     return mappe.Unterlagen(pfade[0], pfade[1:])
 
 
@@ -56,7 +86,9 @@ def test_mappe_drei_fassungen_beste_vorn(e, unterlagen, tmp_path):
     dateien = sorted(tmp_path.glob("aus/*/*.pdf"))
     assert len(dateien) == 3
     seiten = [s.extract_text() for s in PdfReader(dateien[0]).pages]
-    assert len(seiten) == 4  # Deckblatt, Anschreiben, Lebenslauf, ein Zeugnis
+    assert len(seiten) == 5  # Deckblatt, Anschreiben, Profil, Lebenslauf, ein Zeugnis
+    assert "Alpha GmbH" in seiten[3] and "Nie gesagt" not in seiten[2]
+    assert erg["keywords"] == 2 and erg["ohne_beleg"] == ["Hauptstraße"]
     assert "Hauptstraße 5" in seiten[1] and "Erfundene" not in seiten[1] and "Frau Beispiel" in seiten[1]
     assert mappe.laden(erg["ordner"])["beste"] == 1
     # Zweiter Bau überschreibt den ersten nicht
@@ -77,9 +109,65 @@ def test_erfundener_name_und_maengel(e, unterlagen, tmp_path):
 
 def test_fehlende_angaben_kosten_keine_anfrage(e, tmp_path):
     ki = FalscheKi()
-    with pytest.raises(mappe.MappeFehler):
+    e.lebenslauf_neu = False
+    with pytest.raises(mappe.MappeFehler, match="Lebenslauf fehlt"):
         mappe.bauen(STELLE, e, ki, mappe.Unterlagen(tmp_path / "fehlt.pdf"), tmp_path)
+    e.name = ""
+    with pytest.raises(mappe.MappeFehler, match="Name"):
+        mappe.bauen(STELLE, e, None, mappe.Unterlagen(None), tmp_path)
     assert ki.fragen == []
+
+
+def test_falsche_jahreszahl_faellt_auf_eigene_pdf_zurueck(e, unterlagen, tmp_path):
+    ki = FalscheKi(zeit="01/2020 – 02/2025")
+    erg = mappe.bauen(STELLE, e, ki, unterlagen, tmp_path / "a")
+    assert len(ki.fragen) == 4 and "eigene PDF" in erg["hinweise"][0]
+
+
+ANZEIGE = {"titel": "Mitarbeiter Kundenservice (m/w/d)", "firma": "Gamma AG", "ort": "Coburg", "quelle": "A",
+           "quelle_id": "1", "beschreibung": "Sie bearbeiten Reklamationen und Kundenanfragen. Ihre Kenntnisse: "
+           "MS Office, SAP, sehr gute Englischkenntnisse und eine sorgfältige Arbeitsweise. Voraussetzung ist eine "
+           "abgeschlossene Berufsausbildung. Ansprechpartnerin: Frau Dr. Eva Muster Telefon 0123, jobs@gamma.example"}
+
+
+def test_mappe_ohne_schluessel(e, unterlagen, tmp_path):
+    e.angaben = "Verfügbar ab sofort in Vollzeit. Krankheit nicht erwähnen."
+    erg = mappe.bauen(ANZEIGE, e, None, unterlagen, tmp_path / "a", heute=HEUTE)
+    brief = erg["fassungen"][0]["text"]
+    assert "Sehr geehrte Frau Dr. Muster," in brief and "Alpha GmbH (01/2024 bis 02/2025)" in brief
+    assert "Verfügbar ab sofort in Vollzeit." in brief and "Krankheit" not in brief and "SAP" not in brief
+    assert erg["ohne_beleg"] == ["SAP", "abgeschlossene Berufsausbildung"]
+    assert all(f["nicht_genannt"] == [] and f["maengel"] == [] for f in erg["fassungen"])
+    seiten = [s.extract_text() for s in PdfReader(sorted(tmp_path.glob("a/*/*.pdf"))[0]).pages]
+    lebenslauf = " ".join(seiten[3].split())
+    assert "nicht fortgeführt" in lebenslauf and "Kundenanliegen und Reklamationen" in lebenslauf
+    assert erg["weggelassen"] == []
+
+
+def test_ohne_schluessel_du_anzeige(e):
+    s = {**ANZEIGE, "beschreibung": "Du liebst Kundenservice? Dein Team wartet auf dich."}
+    f = baukasten.entwerfen(s, e, []).fassungen
+    assert f[0].anrede == "Hallo zusammen," and "eure Stelle" in f[0].absaetze[0]
+
+
+def test_unlesbarer_profiltext_nimmt_eigene_pdf(e, unterlagen, tmp_path):
+    e.profiltext = "Nur ein Satz ohne Aufbau."
+    erg = mappe.bauen(ANZEIGE, e, None, unterlagen, tmp_path / "a")
+    assert "eigene PDF" in erg["hinweise"][0]
+
+
+@pytest.mark.parametrize("typ,folge", [("Privatwirtschaft", [2, 1]), ("Ausbildung", [1, 2]),
+                                       ("öffentlicher Dienst", [3, 1, 4, 2])])
+def test_zeugnisse_nach_stellentyp(typ, folge):
+    namen = ["1_Realschulzeugnis.pdf", "2_Arbeitszeugnis_Alpha.pdf", "3_Zeugnis_Landespersonalausschuss.pdf",
+             "4_Dienstzeugnis_OLG.pdf"]
+    assert baukasten.zeugnisfolge([mappe.Path(n) for n in namen], typ, []) == folge
+
+
+def test_paket_sortieren():
+    w = mappe.paket_sortieren(["x/Lebenslauf_A.pdf", "x/Zeugnisse/1_Zeugnis.pdf", "x/Unterschrift.png", "x/", "x/lies.txt"])
+    assert w == {"lebenslauf": ["x/Lebenslauf_A.pdf"], "zeugnisse": ["x/Zeugnisse/1_Zeugnis.pdf"],
+                 "unterschrift": ["x/Unterschrift.png"]}
 
 
 def test_dateiname_harmlos():
